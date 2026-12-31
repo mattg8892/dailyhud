@@ -1,12 +1,13 @@
 import { Column, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
-  BLACK, GREEN, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
-  confirmYes, cornerLine, dashText, orbOn, orbScale, ring1, ring2, ring3, textOn, tileCal, tileNotes, tilePeople, tileTexts, tileToday, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
-  nextLabel, noteText, noteTitle, peek, peopleText, peopleTitle, pinLabel, press, replyText, replyTitle, rings, run, todayText, todayTitle, useLabel, type Route,
+  BLACK, GREEN, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
+  confirmYes, cornerLine, dashText, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
+  nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
 import { noteKey } from './crown'
 
 const FULL = Dimension.percent(1.0)
+const DIM = 0x2ea646          // a dimmer green, for what matters less
 
 // RayNeo's own guide for this lens: one green on black, no filled blocks, text at least 18 px,
 // and keep clear of the edges (16 px left and right, 8 px top and bottom).
@@ -24,19 +25,16 @@ function Reader(text: State<string>, controller: ScrollController, fontSize: num
   ]).style({ width: FULL, height: 112, focusable: false })
 }
 
-// A button is a thin green outline on black, never a filled block. The highlighted button gets
-// a second ring around it, so its outline is twice as thick.
-function Key(screen: Route, i: number, label: string | State<string>, width: number, fontSize = 20): UI {
-  return Stack({}, [
-    Stack({}, [
-      Stack({}, [
-        Text({ str: label, maxLines: 1 }).style({ fontSize, textColor: GREEN }),
-      ]).style({ width: FULL, height: FULL, background: BLACK, borderRadius: 8 }),
-    ]).style({ width: FULL, height: FULL, padding: 2, background: GREEN, borderRadius: 10 }),
-  ]).style({
-    width, height: 44, padding: 2, borderRadius: 12, focusable: builtInFocus,
-    background: { normal: rings[screen][i], focused: GREEN },
-  }).onClick(() => run(screen, i))
+// A command is a word with a thin line under it. The one a press will run has a bold bright bar there
+// instead: the same mark the dashboard uses.
+function Key(screen: Route, i: number, label: string | State<string>, width: number, fontSize = 20, height = 44): UI {
+  const line = width - 16
+  return Column({ align: 'center', justify: 'end' }, [
+    Text({ str: label, maxLines: 1 }).style({ fontSize, textColor: GREEN }),
+    Space(height > 40 ? 4 : 1),
+    Stack({}, []).style({ width: line, height: 4, borderRadius: 2, background: { normal: rings[screen][i], focused: GREEN } }),
+    Stack({}, []).style({ width: line, height: 2, background: DIM }),
+  ]).style({ width, height, focusable: builtInFocus }).onClick(() => run(screen, i))
 }
 
 // The orb: three ring layers of one picture. Live, the whole thing swells and each ring brightens
@@ -76,7 +74,6 @@ function TileHead(top: State<string> | string | undefined, size: number): UI {
 
 // A dashboard item: a live number (or the orb) over a short name, with no box around it. The
 // selected one has a bold bar underneath. Names are a dimmer green so the numbers stand out.
-const DIM = 0x2ea646
 function Tile(i: number, top: State<string> | string | undefined, name: string, width: number, size = 32): UI {
   return Column({ align: 'center' }, [
     Stack({}, [TileHead(top, size)]).style({ width, height: 46 }),
@@ -123,7 +120,7 @@ function Middle(str: State<string> | string, height: number, fontSize: number, t
   ]).style({ width: 480, height })
 }
 
-// A new text: who it is from, the words in an outlined box, and what a press does. The time line on
+// A new text: who it is from, the words in an outlined box, and Reply or Ignore. The time line on
 // top stays exactly where it is. Only the outline flashes, so the words can be read from the start.
 // The box has two faces, and only one ever holds words: a short text stands still in the middle, a
 // long one is in an area the app moves.
@@ -144,8 +141,12 @@ function Card(): UI {
         ]).style({ width: 456, height: 84, focusable: false }),
       ]).style({ width: 480, height: 98, padding: { left: 12, top: 7, right: 12, bottom: 7 } }),
     ]).style({ width: 480, height: 98 }),
-    Space(4),
-    Middle('Press the crown to reply', 24, 18, DIM),
+    Space(2),
+    Row({ align: 'center', justify: 'center' }, [
+      Key('card', 0, 'Reply', 120, 18, 32),
+      Space(40),
+      Key('card', 1, 'Ignore', 120, 18, 32),
+    ]),
   ]).style(SCREEN)
 }
 
@@ -155,12 +156,12 @@ function Dash(): UI {
     TopLine(),
     Space(14),
     Row({ align: 'center' }, [
-      Tile(0, tileTexts, 'Texts', 76),
-      Tile(1, tileToday, 'Today', 76),
-      Tile(2, tileCal, 'Next', 76, 26),
-      Tile(3, undefined, 'Claude', 76),
-      Tile(4, tilePeople, 'People', 76),
-      Tile(5, tileNotes, 'Notes', 76),
+      Tile(0, tileTexts, 'Texts', 70),
+      Tile(1, tileToday, 'Today', 74, 26),
+      Tile(2, tileTomorrow, 'Tomorrow', 92, 26),
+      Tile(3, undefined, 'Claude', 74),
+      Tile(4, tilePeople, 'People', 74),
+      Tile(5, tileTasks, 'Tasks', 70),
       Tile(6, '×', 'Close', 52),
     ]),
     Space(10),
@@ -169,18 +170,20 @@ function Dash(): UI {
 }
 
 // One task at a time. Next is the main button, so a stray press never marks one done.
-function Today(): UI {
+function Tasks(): UI {
   return Column({}, [
-    Text({ str: todayTitle, maxLines: 1 }).style(TITLE),
+    Text({ str: taskTitle, maxLines: 1 }).style(TITLE),
     Space(6),
-    Text({ str: todayText, maxLines: 3 }).style(BODY),
+    Text({ str: taskText, maxLines: 3 }).style(BODY),
     Space(8),
     Row({ align: 'center' }, [
-      Key('today', 0, 'Next', 164),
+      Key('tasks', 0, 'Next', 121),
       Space(8),
-      Key('today', 1, 'Done', 164),
+      Key('tasks', 1, 'New', 121),
       Space(8),
-      Key('today', 2, 'Back', 164),
+      Key('tasks', 2, 'Complete', 121),
+      Space(8),
+      Key('tasks', 3, 'Back', 121),
     ]),
   ]).theme({ textColor: GREEN }).style(SCREEN)
 }
@@ -206,7 +209,7 @@ function People(): UI {
 
 function Calendar(): UI {
   return Column({}, [
-    Text({ str: 'Calendar', maxLines: 1 }).style(TITLE),
+    Text({ str: calTitle, maxLines: 1 }).style(TITLE),
     Space(6),
     Text({ str: calText, maxLines: 4 }).style(BODY4),
     Space(8),
@@ -240,7 +243,7 @@ function Inbox(): UI {
     Reader(inboxText, inboxScroller, inboxFont),
     Space(8),
     Row({ align: 'center' }, [
-      Key('inbox', 0, 'Dictate', 96, 18),
+      Key('inbox', 0, 'Reply', 96, 18),
       Space(7),
       Key('inbox', 1, 'Quick', 96, 18),
       Space(7),
@@ -262,7 +265,7 @@ function QuickReply(): UI {
     Row({ align: 'center' }, [
       Key('reply', 0, 'Use this', 164),
       Space(8),
-      Key('reply', 1, 'Next one', 164),
+      Key('reply', 1, 'Next', 164),
       Space(8),
       Key('reply', 2, 'Back', 164),
     ]),
@@ -285,7 +288,7 @@ function Dictate(): UI {
   ]).theme({ textColor: GREEN }).style(SCREEN)
 }
 
-// Claude's answer, a page at a time. "Ask more" is a follow-up in the same conversation.
+// Claude's answer, a page at a time. "Follow up" stays in the same conversation.
 function Answer(): UI {
   return Column({}, [
     Text({ str: ansTitle, maxLines: 1 }).style(TITLE),
@@ -295,7 +298,7 @@ function Answer(): UI {
     Row({ align: 'center' }, [
       Key('answer', 0, ansNext, 164),
       Space(8),
-      Key('answer', 1, 'Ask more', 164),
+      Key('answer', 1, 'Follow up', 164),
       Space(8),
       Key('answer', 2, 'Back', 164),
     ]),
@@ -313,27 +316,6 @@ function Confirm(): UI {
       Key('confirm', 0, confirmYes, 164),
       Space(8),
       Key('confirm', 1, 'Cancel', 164),
-    ]),
-  ]).theme({ textColor: GREEN }).style(SCREEN)
-}
-
-// Notes, one at a time. Next is the main button; turn the crown for New, Pin, Delete or Back.
-function Notes(): UI {
-  return Column({}, [
-    Text({ str: noteTitle, maxLines: 1 }).style(TITLE),
-    Space(6),
-    Text({ str: noteText, maxLines: 3 }).style(BODY),
-    Space(8),
-    Row({ align: 'center' }, [
-      Key('notes', 0, 'Next', 96, 18),
-      Space(7),
-      Key('notes', 1, 'New', 96, 18),
-      Space(7),
-      Key('notes', 2, pinLabel, 96, 18),
-      Space(7),
-      Key('notes', 3, 'Delete', 96, 18),
-      Space(7),
-      Key('notes', 4, 'Back', 96, 18),
     ]),
   ]).theme({ textColor: GREEN }).style(SCREEN)
 }
@@ -387,7 +369,7 @@ export class GlassesScene extends UIScene {
       card: Card,
       dash: Dash,
       inbox: Inbox,
-      today: Today,
+      tasks: Tasks,
       calendar: Calendar,
       call: Call,
       reply: QuickReply,
@@ -396,7 +378,6 @@ export class GlassesScene extends UIScene {
       people: People,
       confirm: Confirm,
       offer: Offer,
-      notes: Notes,
     }).onEvent('change', event => {
       // The glasses' own Back gesture also changes the screen: stop the mic, reset the highlight.
       const change = event.data as { operation?: string; reason?: string; from?: { name?: string } }

@@ -92,7 +92,7 @@ final class Setup {
         if (!people) note(c, "Nothing is sent or called until you press Send or Call on the glasses. Your carrier's usual text rates apply.");
 
         boolean calendar = PhoneInfo.canReadCalendar(a);
-        c = card("6. Calendar", calendar, calendar ? "On. Next shows your events through tomorrow." : "Shows your events through tomorrow under Next.");
+        c = card("6. Calendar", calendar, calendar ? "On. Today and Tomorrow show your events." : "Shows your events under Today and Tomorrow on the glasses.");
         if (!calendar) add(c, "Allow calendar", false, () -> ask(Manifest.permission.READ_CALENDAR));
 
         boolean near = PhoneInfo.canReadBluetooth(a);
@@ -105,10 +105,10 @@ final class Setup {
         about.addView(Ui.heading(a, "About"));
         note(about, "DailyHUD " + Updates.installed(a) + (updateLine.isEmpty() ? "" : "\n" + updateLine));
         add(about, "Check for a new version", false, () -> Updates.check(a, true, line -> { updateLine = line; redraw.run(); }));
-        note(about, "Your tasks, notes and key stay on this phone. The developer has no server and gets nothing. "
+        note(about, "Your tasks and key stay on this phone. The developer has no server and gets nothing. "
                 + "DailyHUD talks to Anthropic when you use Claude or dictate with a key saved, and to GitHub once a day to see if there is a new version. "
                 + "The glasses app gets the temperature from Open-Meteo, using your rough location. Your phone's speech recognizer may use its maker's service.");
-        note(about, "Deleting this app deletes its tasks and notes.");
+        note(about, "Deleting this app deletes its tasks.");
         note(about, "An independent project. Not made or endorsed by RayNeo or Anthropic.");
         list.addView(about, Ui.wide(a, 12));
 

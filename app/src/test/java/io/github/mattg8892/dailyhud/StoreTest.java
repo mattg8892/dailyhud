@@ -22,7 +22,6 @@ public class StoreTest {
 
     private void reopen() {
         Tasks.open(dir, () -> changes++);
-        Notes.open(dir, () -> changes++);
     }
 
     @Test public void tasksSurviveARestart() {
@@ -70,28 +69,46 @@ public class StoreTest {
         assertEquals(1, dir.listFiles((d, n) -> n.startsWith("tasks.json.unreadable")).length);
     }
 
-    @Test public void onePinnedNoteAtMost() {
-        Notes.add("one"); Notes.add("two");
-        long before = Notes.version();
-        String two = Notes.all().get(0).id, one = Notes.all().get(1).id;
-        assertNull(Notes.pin(one, true));
-        assertNull(Notes.pin(two, true));
-        assertTrue(Notes.version() > before);
+    @Test public void oldNotesBecomeTasksOnce() throws Exception {
+        Tasks.add("already here", "", false);
+        String notes = "{\"notes\":[{\"id\":\"n2\",\"text\":\"Gate code 4411\",\"pinned\":true},{\"id\":\"n1\",\"text\":\"Locker 12\",\"pinned\":false}]}";
+        Disk.write(new File(dir, "notes.json"), notes);
         reopen();
-        assertTrue(Notes.all().get(0).pinned);
-        assertFalse(Notes.all().get(1).pinned);
-        Notes.pin(two, false);
-        for (Notes.Note n : Notes.all()) assertFalse(n.pinned);
-        assertNull(Notes.edit(one, "uno"));
-        assertEquals("uno", Notes.all().get(1).text);
-        assertNull(Notes.delete(two));
-        assertEquals(1, Notes.all().size());
+        List<Tasks.Row> r = Tasks.open();
+        assertEquals(3, r.size());
+        assertEquals("Gate code 4411|urgent", r.get(0).title + "|" + r.get(0).label);
+        assertFalse(new File(dir, "notes.json").exists());
+        assertTrue(new File(dir, "notes-moved-to-tasks.json").exists());
+        Disk.write(new File(dir, "notes.json"), notes);         // as if putting the old file away had failed
+        reopen();
+        assertEquals(3, Tasks.open().size());
     }
 
-    @Test public void fullNotesSaySo() {
-        for (int i = 0; i < Notes.MAX; i++) assertNull(Notes.add("n" + i));
-        assertNotNull(Notes.add("one more"));
-        assertEquals(Notes.MAX, Notes.all().size());
+    @Test public void damagedNotesAreLeftAlone() throws Exception {
+        Disk.write(new File(dir, "notes.json"), "{oops");
+        reopen();
+        assertTrue(new File(dir, "notes.json").exists());
+    }
+
+    private static final java.time.ZoneId CHICAGO = java.time.ZoneId.of("America/Chicago");
+    private static long at(String local) { return LocalDateTime.parse(local).atZone(CHICAGO).toInstant().toEpochMilli(); }
+    private static long utc(String day) { return java.time.LocalDate.parse(day).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli(); }
+
+    @Test public void eventsLandOnTheRightDay() {
+        List<Agenda.Event> all = java.util.Arrays.asList(
+                new Agenda.Event("Dentist", at("2026-12-31T15:00"), at("2026-12-31T16:00"), false),
+                new Agenda.Event("Breakfast", at("2026-12-31T07:00"), at("2026-12-31T08:00"), false),
+                new Agenda.Event("New Year", utc("2027-01-01"), utc("2027-01-02"), true),
+                new Agenda.Event("Trash day", utc("2026-12-31"), utc("2027-01-01"), true),
+                new Agenda.Event("Yesterday", utc("2026-12-30"), utc("2026-12-31"), true),
+                new Agenda.Event("Party", at("2026-12-31T21:00"), at("2027-01-01T02:00"), false),
+                new Agenda.Event("Brunch", at("2027-01-01T10:30"), at("2027-01-01T12:00"), false));
+        java.time.LocalDate today = java.time.LocalDate.parse("2026-12-31");
+        for (String clock : new String[] {"2026-12-31T09:45", "2026-12-31T14:00"}) {
+            assertEquals("[All day  Trash day, 3:00 PM  Dentist, 9:00 PM  Party]", Agenda.day(all, today, at(clock), CHICAGO).toString());
+        }
+        assertEquals("[All day  Trash day, 9:00 PM  Party]", Agenda.day(all, today, at("2026-12-31T22:00"), CHICAGO).toString());
+        assertEquals("[All day  New Year, Ongoing  Party, 10:30 AM  Brunch]", Agenda.day(all, today.plusDays(1), at("2026-12-31T09:45"), CHICAGO).toString());
     }
 
     @Test public void versions() {

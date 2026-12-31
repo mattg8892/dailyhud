@@ -1,7 +1,7 @@
 // Shared state and actions. The glasses and phone screens both read from here.
 import { navigationController, scrollController, speechRecognition, state, storage, Toast, type ScrollController, type State } from 'rapp'
 import { startRecording, type Recording } from './recorder'
-import { askStart, askState, callAction, dialPerson, explain, hub, ignoreMessage, noteAdd, noteDelete, notePin, sendReply, taskAdd, taskDone, textPerson, type Draft, type Hub, type Message, type Note, type Task } from './link'
+import { askStart, askState, callAction, dialPerson, explain, hub, ignoreMessage, sendReply, taskAdd, taskDone, textPerson, type Draft, type Hub, type Message, type Task } from './link'
 
 export const CANNED = [
   'Yes',
@@ -13,7 +13,7 @@ export const CANNED = [
   'Thanks',
 ]
 
-export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'today' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'notes' | 'card'
+export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'tasks' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'card'
 // The app opens small: 'home' is the clock in the corner. A press opens 'dash', the dashboard,
 // and its buttons lead to the cards: texts, today's tasks, the calendar.
 export const nav = navigationController({ initialRoute: 'home' })
@@ -43,9 +43,9 @@ export const dashText = state('')
 // The dashboard tiles: a live number on each.
 export const tileTexts = state('0')
 export const tileToday = state('–')
-export const tileCal = state('–')
+export const tileTomorrow = state('–')
 export const tilePeople = state('–')
-export const tileNotes = state('0')
+export const tileTasks = state('–')
 // The orb beside the words while the mic is open or Claude is thinking. orbOn and textOn swap the
 // middle of the screen between "orb and a few words" and "the full text".
 export const orbOn = state(0)
@@ -54,15 +54,16 @@ export const orbScale = state(1)
 export const ring1 = state(1)
 export const ring2 = state(1)
 export const ring3 = state(1)
-export const todayTitle = state('Today')
-export const todayText = state('')
+export const taskTitle = state('Tasks')
+export const taskText = state('')
+export const calTitle = state('Today')
 export const calText = state('')
 export const callWho = state('')
 export const confirmYes = state('Send')
 export const useLabel = state('Done')       // the first button while dictating: Done, then Send or Ask
 export const ansTitle = state('Claude')
 export const ansText = state('')
-export const ansNext = state('More')
+export const ansNext = state('Read on')
 export const peopleTitle = state('People')
 export const peopleText = state('')
 
@@ -86,7 +87,7 @@ export const confirmText = state('')
 export const GREEN = 0x44ff66
 export const BLACK = 0x000000
 const COUNT: Record<Route, number> = {
-  home: 1, dash: 7, inbox: 5, reply: 3, dictate: 3, confirm: 2, today: 3, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, notes: 5, card: 1,
+  home: 1, dash: 7, inbox: 5, reply: 3, dictate: 3, confirm: 2, tasks: 4, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, card: 2,
 }
 
 function ringSet(n: number): State<number>[] {
@@ -97,9 +98,9 @@ function ringSet(n: number): State<number>[] {
 
 /** Outline color of each button, by screen. Green on the highlighted one. */
 export const rings: Record<Route, State<number>[]> = {
-  people: ringSet(4), offer: ringSet(3), notes: ringSet(5),
-  card: ringSet(1), home: ringSet(1), dash: ringSet(7), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
-  confirm: ringSet(2), today: ringSet(3), calendar: ringSet(1), call: ringSet(3), answer: ringSet(3),
+  people: ringSet(4), offer: ringSet(3),
+  card: ringSet(2), home: ringSet(1), dash: ringSet(7), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
+  confirm: ringSet(2), tasks: ringSet(4), calendar: ringSet(1), call: ringSet(3), answer: ringSet(3),
 }
 /** True when the glasses' built-in focus drives the buttons instead of this app's highlight. */
 export const builtInFocus = state(false)
@@ -125,6 +126,7 @@ export function enter(start = 0): void {
 }
 
 export function moveHighlight(step: 1 | -1): void {
+  if (route() === 'card') holdCard()
   awake()
   const n = COUNT[route()]
   selected = (selected + step + n) % n
@@ -133,19 +135,17 @@ export function moveHighlight(step: 1 | -1): void {
 
 const ACTIONS: Record<Route, Array<() => void>> = {
   home: [() => openDash()],
-  card: [() => answerCard()],
-  dash: [() => openTexts(), () => openToday(), () => openCalendar(), () => openAsk(), () => openPeople(), () => openNotes(), () => collapse()],
-  // Next is the main button, so a stray press never deletes anything.
-  notes: [() => nextNote(), () => newNote(), () => { void togglePin() }, () => askDeleteNote(), () => back()],
+  card: [() => answerCard(), () => { void ignoreCard() }],
+  dash: [() => openTexts(), () => openCalendar('today'), () => openCalendar('tomorrow'), () => openAsk(), () => openPeople(), () => openTasks(), () => collapse()],
   // Next is the main button, so a stray press never texts or calls anyone.
   people: [() => nextPerson(), () => textTo(), () => askCall(), () => back()],
   answer: [() => answerMore(), () => openAsk(), () => back()],
   inbox: [() => openDictation(), () => openQuick(), () => nextMessage(), () => { void ignoreCurrent() }, () => back()],
-  today: [() => nextTask(), () => askDone(), () => back()],
+  tasks: [() => nextTask(), () => newTask(), () => askComplete(), () => back()],
   calendar: [() => back()],
   call: [() => leaveCall(), () => { void actOnCall('answer') }, () => { void actOnCall('decline') }],
   reply: [() => useCanned(), () => nextCanned(), () => back()],
-  // Redo puts the highlight back on the first button, so the next press is Done, not Redo again.
+  // Retry puts the highlight back on the first button, so the next press is Done, not Retry again.
   // Every step of a conversation with Claude has the same three buttons: Confirm, Retry, Cancel.
   dictate: [() => { void useDictation() }, () => { enter(); void startDictation() }, () => cancelStep()],
   offer: [() => { void confirmGo() }, () => offerRetry?.(), () => cancelConvo()],
@@ -294,16 +294,25 @@ function paintCorner(): void {
   put(cornerLine, topParts().join(`${pad}·${pad}`))
 }
 
+/** What a day's tile says: the time of its first event, or how many when none has a time. */
+function dayTile(events: string[] | undefined): string {
+  if (!events || events.length === 0) return '–'
+  for (const e of events) {
+    const time = /^\s*(\d{1,2}(:\d{2})?)/.exec(e)?.[1]      // without AM or PM, so it fits
+    if (time) return time
+  }
+  return String(events.length)
+}
+
 function showDash(): void {
   const t = info.today
-  const events = info.full && info.calendar.allowed ? info.calendar.events : []
+  const today = eventsOn('today')
+  const tomorrow = eventsOn('tomorrow')
   put(tileTexts, String(messages.length))
-  put(tileToday, info.full && t.state === 'ok' ? String(t.due > 0 ? t.due : t.open ?? t.tasks.length) : '–')
-  // Just the time of the next event, without AM or PM, so it fits the tile.
-  const time = events.length > 0 ? /^\s*(\d{1,2}(:\d{2})?)/.exec(events[0])?.[1] : undefined
-  put(tileCal, time ?? (events.length > 0 ? '1' : '–'))
+  put(tileToday, dayTile(today))
+  put(tileTomorrow, dayTile(tomorrow))
   put(tilePeople, info.people?.list ? String(info.people.list.length) : '–')
-  put(tileNotes, String(notes.length))
+  put(tileTasks, info.full && t.state === 'ok' ? String(t.open ?? t.tasks.length) : '–')
   // Two lines under the tiles: what most needs attention, then what is coming up.
   let first: string
   if (info.missed.length > 0) first = `Missed call: ${clip(info.missed[info.missed.length - 1], 26)}`
@@ -311,37 +320,39 @@ function showDash(): void {
   else if (!info.full) first = 'Update the phone app'
   else if (t.state === 'error') first = clip(t.problem, 40)
   else if (t.state !== 'ok') first = 'Connecting to the phone app…'
-  else if (t.tasks.length > 0) first = `${t.due > 0 ? 'Due' : 'Open'}: ${clip(t.tasks[0].title, 34)}`
+  else if (t.tasks.length > 0) first = `${t.tasks[0].urgent ? 'Urgent' : t.due > 0 ? 'Due' : 'Open'}: ${clip(t.tasks[0].title, 34)}`
   else first = 'Nothing waiting'
-  const pinned = pinnedText()
-  const second = pinned ? `Note: ${clip(pinned, 34)}`
-    : events.length > 0 ? `Next: ${clip(events[0], 34)}`
+  // An urgent task keeps its place here even when a text or a missed call has taken the first line.
+  const urgent = t.tasks.find(x => x.urgent)
+  const second = urgent && !first.startsWith('Urgent') ? `Urgent: ${clip(urgent.title, 34)}`
+    : today && today.length > 0 ? `Today: ${clip(today[0], 34)}`
+    : tomorrow && tomorrow.length > 0 ? `Tomorrow: ${clip(tomorrow[0], 32)}`
     : info.full && !info.calendar.allowed ? 'Calendar: allow it in the phone app' : ''
   put(dashText, second ? `${first}\n${second}` : first)
   put(dashTitle, topParts().join('  ·  ') || 'Dashboard')
 }
 
-// ---- Today: one task at a time, Next / Done / Back ----------------------------
+// ---- Tasks: one at a time, Next / New / Complete / Back ----------------------------
 
 let taskIndex = 0
 
-function showToday(): void {
+function showTasks(): void {
   const tasks = info.today.tasks
   if (tasks.length === 0) {
-    put(todayTitle, 'Today')
-    put(todayText, info.today.state === 'ok' ? 'Nothing open. Add a task in the phone app, or ask Claude to add one.' : (info.today.problem || 'Connecting to the phone app…'))
+    put(taskTitle, 'Tasks')
+    put(taskText, info.today.state === 'ok' ? 'Nothing open. Press New and say one, or type one in the phone app.' : (info.today.problem || 'Connecting to the phone app…'))
     return
   }
   if (taskIndex >= tasks.length) taskIndex = 0
   const task = tasks[taskIndex]
-  put(todayTitle, `Today  (${taskIndex + 1} of ${tasks.length})${task.label ? `  ·  ${task.label}` : ''}`)
-  put(todayText, task.title)
+  put(taskTitle, `Tasks  (${taskIndex + 1} of ${tasks.length})${task.label ? `  ·  ${task.label}` : ''}`)
+  put(taskText, task.title)
 }
 
-function openToday(): void {
+function openTasks(): void {
   taskIndex = 0
-  showToday()
-  nav.push('today')
+  showTasks()
+  nav.push('tasks')
   enter()
 }
 
@@ -352,7 +363,7 @@ function nextTask(): void {
     return
   }
   taskIndex = (taskIndex + 1) % n
-  showToday()
+  showTasks()
 }
 
 /** A finished task comes off the lens at once, without waiting for the next check. */
@@ -365,19 +376,19 @@ function dropTask(id: string): void {
   if (t.open) t.open--
 }
 
-function askDone(): void {
+function askComplete(): void {
   const task: Task | undefined = info.today.tasks[taskIndex]
   if (!task) {
-    Toast.show('Nothing to mark done')
+    Toast.show('Nothing to complete')
     return
   }
-  askConfirm('Mark this done?', task.title, 'Done', async () => {
+  askConfirm('Mark this complete?', task.title, 'Complete', async () => {
     await taskDone(task.id)
-    Toast.show('Marked done')
+    Toast.show('Marked complete')
     dropTask(task.id)
-    nav.pop()                                      // back to the Today card
+    nav.pop()                                      // back to the Tasks card
     enter()
-    showToday()
+    showTasks()
   })
 }
 
@@ -433,7 +444,7 @@ function textTo(): void {
     return
   }
   target = { key: '', who: who.name, personId: who.id }
-  noting = false
+  tasking = false
   asking = false
   listenContext = ''
   followUp = false
@@ -581,8 +592,8 @@ function cancelConvo(): void {
 
 /** Cancel on the listening screen: a conversation ends; a plain reply goes back to the text it answers. */
 function cancelStep(): void {
-  if (noting) {
-    noting = false
+  if (tasking) {
+    tasking = false
     listenContext = ''
     void cancelDictation()
     back()
@@ -623,15 +634,15 @@ function offerDraft(draft: Draft): void {
       collapse()
     }, again)
   } else if (kind === 'done') {
-    askOffer('Mark this done?', draft.name, 'Confirm', async () => {
+    askOffer('Mark this complete?', draft.name, 'Confirm', async () => {
       await taskDone(draft.id)
-      Toast.show('Marked done')
+      Toast.show('Marked complete')
       dropTask(draft.id)
       collapse()
       void refresh()
     }, again)
   } else if (kind === 'add') {
-    askOffer('Add this to your list?', draft.text, 'Confirm', async () => {
+    askOffer('Add this to your tasks?', draft.text, 'Confirm', async () => {
       await taskAdd(draft.text)
       Toast.show('Added')
       collapse()
@@ -654,135 +665,77 @@ function offerDraft(draft: Draft): void {
   }
 }
 
-// ---- Notes: short things to keep in front of you, and delete when done -------------
-//
-// Notes live in the phone app. They are added by voice here or by typing there, shown one at a time,
-// and one can be pinned so it stays on the dashboard.
+// ---- A new task by voice --------------------------------------------------------
 
-let notes: Note[] = []
-let noteIndex = 0
-let noting = false           // the dictation on screen is a new note
-export const noteTitle = state('Notes')
-export const noteText = state('')
-export const pinLabel = state('Pin')
+let tasking = false          // the dictation on screen is a new task
 
-/** The notes as the phone app has them now. The one on screen stays on screen if it still exists. */
-function takeNotes(next: Note[]): void {
-  if (next === notes) return
-  const on = notes[noteIndex]?.id
-  notes = next
-  const at = notes.findIndex(n => n.id === on)
-  noteIndex = at >= 0 ? at : Math.min(noteIndex, Math.max(0, notes.length - 1))
-  paintNotes()
-}
-
-function pinnedText(): string {
-  return notes.find(n => n.pinned)?.text ?? ''
-}
-
-function paintNotes(): void {
-  if (noteIndex >= notes.length) noteIndex = 0
-  const n = notes[noteIndex]
-  put(noteTitle, notes.length === 0 ? 'Notes' : `Note ${noteIndex + 1} of ${notes.length}${n?.pinned ? '  ·  pinned' : ''}`)
-  put(noteText, n ? clip(n.text, PAGE_CHARS + 20) : 'No notes yet. Press New and say one, or type one in the phone app.')
-  put(pinLabel, n?.pinned ? 'Unpin' : 'Pin')
-}
-
-function openNotes(): void {
-  noteIndex = 0
-  paintNotes()
-  nav.push('notes')
-  enter()
-}
-
-function nextNote(): void {
-  if (notes.length < 2) {
-    Toast.show(notes.length === 0 ? 'No notes yet' : 'That is the only one')
-    return
-  }
-  noteIndex = (noteIndex + 1) % notes.length
-  paintNotes()
-}
-
-/** New: straight to the mic; then the words are shown with Save, Retry and Cancel. */
-function newNote(): void {
-  noting = true
+/** New: straight to the mic; then the words are shown with Add, Retry and Cancel. */
+function newTask(): void {
+  tasking = true
   asking = false
   convo = undefined
   followUp = false
   target = undefined
-  listenContext = 'New note. Say it now.'
+  listenContext = 'New task. Say it now.'
   nav.push('dictate')
   enter()
   void startDictation()
 }
 
-/** Saves the dictated note. If the phone app cannot take it, the words stay up to try again. */
-async function saveDictatedNote(text: string): Promise<void> {
+/** Adds the dictated task. If the phone app cannot take it, the words stay up to try again. */
+async function addDictatedTask(text: string): Promise<void> {
   if (sending) return
   sending = true
-  put(dictStatus, 'Saving…')
+  put(dictStatus, 'Adding…')
   try {
-    await noteAdd(text)
-    if (!noting || route() !== 'dictate') return    // left the screen meanwhile
-    noting = false
+    await taskAdd(text)
+    if (!tasking || route() !== 'dictate') return   // left the screen meanwhile
+    tasking = false
     listenContext = ''
     void cancelDictation()
-    nav.pop()                                       // back to the notes card, on the new note
+    nav.pop()                                       // back to the Tasks card, on the new task
     enter()
     await refreshAfterChange()
-    noteIndex = 0
-    paintNotes()
-    Toast.show('Note saved')
+    const said = text.replace(/\s+/g, ' ').trim()
+    const at = info.today.tasks.findIndex(t => t.title === said)
+    if (at >= 0) taskIndex = at
+    showTasks()
+    Toast.show('Task added')
   } catch (error) {
-    put(dictStatus, 'Not saved. Save again?')
+    put(dictStatus, 'Not added. Add again?')
     Toast.show(explain(error))
   } finally {
     sending = false
   }
 }
 
-async function togglePin(): Promise<void> {
-  const n = notes[noteIndex]
-  if (!n) {
-    Toast.show('No notes yet')
-    return
-  }
-  try {
-    await notePin(n.id, !n.pinned)
-    Toast.show(n.pinned ? 'Unpinned' : 'Pinned to the dashboard')
-    await refreshAfterChange()
-  } catch (error) {
-    Toast.show(explain(error))
-  }
-}
-
-function askDeleteNote(): void {
-  const n = notes[noteIndex]
-  if (!n) {
-    Toast.show('No notes yet')
-    return
-  }
-  askConfirm('Delete this note?', clip(n.text, PAGE_CHARS), 'Delete', async () => {
-    await noteDelete(n.id)
-    takeNotes(notes.filter(x => x.id !== n.id))
-    nav.pop()                                  // back to the notes card
-    enter()
-    Toast.show('Note deleted')
-  })
-}
-
 // ---- Calendar -----------------------------------------------------------------
 
-function showCalendar(): void {
-  if (!info.full) put(calText, 'Update the DailyHUD phone app to see your calendar.')
-  else if (!info.calendar.allowed) put(calText, 'Open DailyHUD on the phone and tap "Allow calendar".')
-  else put(calText, info.calendar.events.length > 0
-    ? info.calendar.events.slice(0, 4).map(e => clip(e, 44)).join('\n')
-    : 'Nothing on your calendar through tomorrow.')
+let calDay: 'today' | 'tomorrow' = 'today'
+
+/** One day's events, or undefined when the calendar is not shared (or the phone app is an old one). */
+function eventsOn(day: 'today' | 'tomorrow'): string[] | undefined {
+  return info.full && info.calendar.allowed ? info.calendar[day] : undefined
 }
 
-function openCalendar(): void {
+function showCalendar(): void {
+  const name = calDay === 'today' ? 'Today' : 'Tomorrow'
+  const events = eventsOn(calDay)
+  put(calTitle, events && events.length > 0 ? `${name}  (${events.length})` : name)
+  if (!info.calendar.allowed) put(calText, 'Open DailyHUD on the phone, go to Setup, and tap "Allow calendar".')
+  else if (!events) put(calText, 'Update the DailyHUD phone app to see your calendar.')
+  else if (events.length === 0) put(calText, calDay === 'today' ? 'Nothing left on your calendar today.' : 'Nothing on your calendar tomorrow.')
+  else {
+    // Four lines fit. When there are more events than that, the last line says how many.
+    const shown = events.length > 4 ? events.slice(0, 3) : events
+    const lines = shown.map(e => clip(e, 44))
+    if (events.length > 4) lines.push(`and ${events.length - 3} more`)
+    put(calText, lines.join('\n'))
+  }
+}
+
+function openCalendar(day: 'today' | 'tomorrow'): void {
+  calDay = day
   showCalendar()
   nav.push('calendar')
   enter()
@@ -850,7 +803,7 @@ export function collapse(): void {
   askRun++
   thinking = false
   asking = false
-  noting = false
+  tasking = false
   stopFollow()
   listenContext = ''
   followUp = false
@@ -918,7 +871,7 @@ function showHome(): void {
   // Under the clock: missed calls, else a problem to fix.
   const n = info.missed.length
   const missedLine = n > 0 ? `Missed call: ${clip(info.missed[n - 1], 30)}${n > 1 ? ` (+${n - 1})` : ''}` : ''
-  put(peek, missedLine || notice)   // a pinned note shows on the dashboard only, never here
+  put(peek, missedLine || notice)
 }
 
 // ---- The new-text card ---------------------------------------------------------------
@@ -934,7 +887,9 @@ const CARD_MIN_MS = 12000        // a card stays at least this long
 const CARD_AFTER_MS = 5000       // and this long after a long one has reached its end
 const FLASH_MS = 375             // the outline changes this often...
 const FLASHES = 8                // ...this many times, ending lit
+const CARD_HOLD_MS = 10000       // and this long after the crown was last turned
 let card: Message | undefined    // the text on the card right now
+let leaving = false              // it is only waiting to go away
 let cardTimer: ReturnType<typeof setTimeout> | undefined
 let cardMover: ReturnType<typeof setInterval> | undefined
 let flasher: ReturnType<typeof setInterval> | undefined
@@ -948,12 +903,26 @@ export const cardScroller: ScrollController = scrollController()
 /** Stops everything the card has running. The screen itself is left as it is. */
 function clearCard(): void {
   card = undefined
+  leaving = false
   if (cardTimer) clearTimeout(cardTimer)
   cardTimer = undefined
   if (cardMover) clearInterval(cardMover)
   cardMover = undefined
   if (flasher) clearInterval(flasher)
   flasher = undefined
+}
+
+/** The card has been read: it goes away by itself in a while. */
+function leaveIn(ms: number): void {
+  if (cardTimer) clearTimeout(cardTimer)
+  const m = card
+  leaving = true
+  cardTimer = setTimeout(() => { if (card === m && route() === 'card') dropCard() }, ms)
+}
+
+/** The crown was turned: someone is choosing, so the card does not leave under their finger. */
+function holdCard(): void {
+  if (leaving) leaveIn(CARD_HOLD_MS)
 }
 
 /** Takes the card down: back to the collapsed screen. */
@@ -1009,9 +978,6 @@ function showCard(m: Message): void {
   }, FLASH_MS)
 
   const began = Date.now()
-  const leaveIn = (ms: number): void => {
-    cardTimer = setTimeout(() => { if (up()) dropCard() }, ms)
-  }
   if (still) { leaveIn(CARD_MIN_MS); return }
 
   // The box starts out full of unread lines, so it rests that long before it starts to move.
@@ -1044,6 +1010,21 @@ function answerCard(): void {
   if (at < 0) { openDash(); return }
   index = at
   openDictation()
+}
+
+/** Ignore: off the glasses, still unread on the phone. */
+async function ignoreCard(): Promise<void> {
+  const m = card
+  if (m) messages = messages.filter(x => x.key !== m.key)
+  dropCard()
+  if (!m) return
+  try {
+    await ignoreMessage(m.key)
+    Toast.show('Ignored. Still on your phone.')
+  } catch (error) {
+    Toast.show(explain(error))
+  }
+  await refreshAfterChange()
 }
 
 /** A text that was not there a moment ago: put it on the card. */
@@ -1082,6 +1063,7 @@ function back(): void {
   nav.pop()
   enter()
   autoScroll(true)
+  if (route() === 'answer') paintAnsNext()
 }
 
 // ---- Messages ---------------------------------------------------------------
@@ -1092,9 +1074,8 @@ let info: Hub = {
   call: { ringing: false, who: '', since: 0, canAnswer: false, canDecline: false },
   missed: [], battery: { phone: -1, glasses: -1 },
   today: { state: 'starting', problem: '', due: 0, tasks: [] },
-  calendar: { allowed: false, events: [] },
+  calendar: { allowed: false, today: [], tomorrow: [] },
   people: { allowed: false, canText: false, canCall: false, list: [] },
-  notes: [],
 }
 let index = 0
 /** Who the words go to: someone who texted (key), or a quick contact for a new text (personId). */
@@ -1285,6 +1266,7 @@ function autoScroll(fresh = false): void {
     scrolled = 0
     nudge(() => box.scrollTo(0))
   }
+  if (here === 'answer') scrollEnd = 0
   if (sec <= 0 || (here === 'answer' && thinking)) return
 
   if (flowing()) {
@@ -1295,6 +1277,7 @@ function autoScroll(fresh = false): void {
     const finish = (): void => {
       stopScroll()
       nudge(() => box.scrollToEnd({ animated: true }))     // the line estimate may be a little short
+      if (here === 'answer') paintAnsNext()
     }
     // A fresh screen is full of unread lines, so it rests that long before moving.
     scrollTimer = setTimeout(() => {
@@ -1450,13 +1433,12 @@ async function refreshOnce(): Promise<void> {
     // Putting the news on the lens is kept apart from talking to the phone: a hiccup in one step
     // here must not be reported as a lost link, and must not stop the steps after it.
     const steps: Array<() => void> = [
-      () => takeNotes(result.notes),
       announce,
       watchCall,
       () => {
         const here = route()
         if (here === 'dash') showDash()
-        else if (here === 'today') showToday()
+        else if (here === 'tasks') showTasks()
         else if (here === 'calendar') showCalendar()
         else if (here === 'people') showPeople()
         // The last text was handled somewhere else (on the phone, say): back to the dashboard.
@@ -1507,7 +1489,7 @@ async function ignoreCurrent(): Promise<void> {
   }
   try {
     await ignoreMessage(m.key)
-    Toast.show('Ignored. Still unread on your phone.')
+    Toast.show('Ignored. Still on your phone.')
     index = 0
     await refresh()
     if (route() === 'inbox') enter()
@@ -1715,13 +1697,13 @@ function showDictation(): void {
 /** Listening is over: show the words with Send (or Ask) as the first button. */
 function review(problem = ''): void {
   reviewAt = Date.now()
-  put(useLabel, noting ? 'Save' : asking ? 'Confirm' : 'Send')
+  put(useLabel, tasking ? 'Add' : asking ? 'Confirm' : 'Send')
   showDictation()
   if (!allText()) {
     dictStatus.set(problem || 'Nothing heard. Try Retry.')
     return
   }
-  dictStatus.set(noting ? 'Save this note?' : asking ? 'You said this. Is it right?' : `To ${who()}: send this?`)
+  dictStatus.set(tasking ? 'Add this to your tasks?' : asking ? 'You said this. Is it right?' : `To ${who()}: send this?`)
 }
 
 /** The fuller of the service's final text and the words seen live: a blank or cut-short final loses nothing. */
@@ -2131,7 +2113,7 @@ export async function cancelDictation(): Promise<void> {
 /** The main action: straight to dictation for the message on screen. */
 function openDictation(): void {
   if (!aim()) return
-  noting = false
+  tasking = false
   asking = false
   listenContext = ''
   followUp = false
@@ -2157,7 +2139,7 @@ async function useDictation(): Promise<void> {
   }
   // The same button was just pressed to stop listening: ignore a press that lands as the words appear.
   if (Date.now() - reviewAt < 700) return
-  if (noting) void saveDictatedNote(kept)
+  if (tasking) void addDictatedTask(kept)
   else if (asking) void submitAsk(kept)
   else void sendDictated(kept)
 }
@@ -2227,7 +2209,7 @@ function openAsk(): void {
   listenContext = ''
   followUp = false
   convo = undefined
-  noting = false
+  tasking = false
   askFresh = route() !== 'answer'              // from the dashboard: a new conversation, nothing carried over
   answerUnder = route() === 'answer'
   askRun++                  // a question still out is dropped
@@ -2249,13 +2231,20 @@ function showAnswer(title: string, text: string): void {
   ansPage = 0
   paintAnswer()
   autoScroll(true)
+  paintAnsNext()                                // now that it is known whether it all fits
 }
 
 function paintAnswer(): void {
   const n = ansPages.length
   put(ansTitle, n > 1 && scrollSec() <= 0 ? `${ansHead}  ·  page ${ansPage + 1}/${n}` : ansHead)
   put(ansText, ansPages[ansPage])
-  put(ansNext, n > 1 && ansPage === n - 1 ? 'Top' : 'More')
+  paintAnsNext()
+}
+
+/** Read on while there is more to read, then Close. */
+function paintAnsNext(): void {
+  const more = flowing() ? scrolled < scrollEnd : ansPage < ansPages.length - 1
+  put(ansNext, thinking ? 'Wait' : more ? 'Read on' : 'Close')
 }
 
 function answerMore(): void {
@@ -2264,14 +2253,16 @@ function answerMore(): void {
     Toast.show('Still thinking…')
     return
   }
-  if (skipAhead()) return
-  if (ansPages.length < 2) {
-    Toast.show('That is all of it')
+  // Goes by what the button says, so a press as it changes never closes a text still being read.
+  if (ansNext.get() === 'Close') { collapse(); return }
+  if (flowing()) {
+    skipAhead()
+    paintAnsNext()
     return
   }
-  ansPage = (ansPage + 1) % ansPages.length
+  if (ansPage < ansPages.length - 1) ansPage++
   paintAnswer()
-  autoScroll(ansPage === 0)
+  autoScroll()
 }
 
 function pause(ms: number): Promise<void> {

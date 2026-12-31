@@ -4,7 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
-/** Opens the task list and the notes, which live only in this app's private storage. */
+/** Opens the task list, which lives only in this app's private storage. */
 final class Local {
 
     private static boolean opened;
@@ -21,7 +21,6 @@ final class Local {
             main.post(() -> { Runnable l = listener; if (l != null) l.run(); });
         };
         Tasks.open(context.getApplicationContext().getFilesDir(), changed);
-        Notes.open(context.getApplicationContext().getFilesDir(), changed);
     }
 
     /** The screen that is up, so a task added from the glasses shows without a reload. */

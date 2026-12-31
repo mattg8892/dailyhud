@@ -23,10 +23,10 @@ import android.widget.Toast;
 
 import java.util.List;
 
-/** The phone app: Tasks, Notes, Texts and Setup. Back from any other tab goes to Tasks. */
+/** The phone app: Tasks, Texts and Setup. Back from any other tab goes to Tasks. */
 public class MainActivity extends Activity {
 
-    private static final String[] TABS = {"Tasks", "Notes", "Texts", "Setup"};
+    private static final String[] TABS = {"Tasks", "Texts", "Setup"};
     private int tab;
     private boolean showDone;
     private LinearLayout page;          // the tab that is up
@@ -37,7 +37,6 @@ public class MainActivity extends Activity {
     private Setup setup;
     private String drawn = "";
     private String taskDraft = "";
-    private String noteDraft = "";
     private boolean up;
 
     @Override
@@ -46,12 +45,11 @@ public class MainActivity extends Activity {
         Local.open(this);
         setup = new Setup(this, this::redraw);
         if (saved != null) {
-            tab = saved.getInt("tab", 0);
+            tab = Math.min(saved.getInt("tab", 0), TABS.length - 1);
             showDone = saved.getBoolean("showDone", false);
             taskDraft = saved.getString("taskDraft", "");
-            noteDraft = saved.getString("noteDraft", "");
-        } else if (!hasAccess(this) && Bridge.lastContact == 0 && Tasks.open().isEmpty() && Notes.all().isEmpty()) {
-            tab = 3;                                   // first time: start with the setup steps
+        } else if (!hasAccess(this) && Bridge.lastContact == 0 && Tasks.open().isEmpty()) {
+            tab = 2;                                   // first time: start with the setup steps
         }
 
         LinearLayout root = Ui.column(this);
@@ -96,7 +94,6 @@ public class MainActivity extends Activity {
         out.putInt("tab", tab);
         out.putBoolean("showDone", showDone);
         out.putString("taskDraft", taskDraft);
-        out.putString("noteDraft", noteDraft);
     }
 
     @Override
@@ -115,7 +112,7 @@ public class MainActivity extends Activity {
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             if (!up) return;
-            if (tab == 3) refresh();
+            if (tab == 2) refresh();
             page.postDelayed(this, 3000);
         }
     };
@@ -143,9 +140,8 @@ public class MainActivity extends Activity {
             tabs[i].setSelected(i == n);
         }
         page.removeAllViews();
-        page.addView(Ui.text(this, n == 3 ? "Set up DailyHUD" : TABS[n], 28, Ui.TEXT), Ui.wide());
+        page.addView(Ui.text(this, n == 2 ? "Set up DailyHUD" : TABS[n], 28, Ui.TEXT), Ui.wide());
         if (n == 0) addTaskField();
-        if (n == 1) addNoteField();
         list = Ui.column(this);
         page.addView(list, Ui.wide(this, 14));
         scroll.scrollTo(0, 0);
@@ -166,8 +162,7 @@ public class MainActivity extends Activity {
         drawn = now;
         list.removeAllViews();
         if (tab == 0) drawTasks();
-        else if (tab == 1) drawNotes();
-        else if (tab == 2) drawTexts();
+        else if (tab == 1) drawTexts();
         else setup.draw(list);
     }
 
@@ -176,8 +171,7 @@ public class MainActivity extends Activity {
         if (tab == 0) {
             for (Tasks.Row t : Tasks.open()) sb.append(t.id).append(t.title).append(t.label).append('\n');
             for (Tasks.Task t : Tasks.done()) sb.append(t.id).append('\n');
-        } else if (tab == 1) sb.append(Notes.version());
-        else if (tab == 2) {
+        } else if (tab == 1) {
             sb.append(hasAccess(this)).append(System.currentTimeMillis() / 60_000);
             for (MsgStore.Entry e : MsgStore.snapshot()) sb.append(e.key).append(e.text).append(e.gone).append('\n');
         } else sb.append(setup.signature());
@@ -236,14 +230,14 @@ public class MainActivity extends Activity {
 
         List<Tasks.Task> done = Tasks.done();
         if (done.isEmpty()) return;
-        list.addView(Ui.button(this, (showDone ? "Hide done (" : "Show done (") + done.size() + ")", false, () -> {
+        list.addView(Ui.button(this, (showDone ? "Hide completed (" : "Show completed (") + done.size() + ")", false, () -> {
             showDone = !showDone;
             refresh();
         }), Ui.wide(this, 20));
         if (!showDone) return;
-        for (Tasks.Task t : done) list.addView(taskRow(t.id, t.title, "done " + DateUtils.formatDateTime(this, t.doneAt, DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_ABBREV_MONTH), true, null), Ui.wide(this, 8));
-        list.addView(Ui.button(this, "Clear done tasks", false, () -> Ui.sure(this, "Are you sure?",
-                "This deletes " + done.size() + " done " + (done.size() == 1 ? "task" : "tasks") + " for good.", "Delete", () -> Ui.ok(this, Tasks.clearDone()))), Ui.wide(this, 12));
+        for (Tasks.Task t : done) list.addView(taskRow(t.id, t.title, "completed " + DateUtils.formatDateTime(this, t.doneAt, DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_ABBREV_MONTH), true, null), Ui.wide(this, 8));
+        list.addView(Ui.button(this, "Clear completed tasks", false, () -> Ui.sure(this, "Are you sure?",
+                "This deletes " + done.size() + " completed " + (done.size() == 1 ? "task" : "tasks") + " for good.", "Delete", () -> Ui.ok(this, Tasks.clearDone()))), Ui.wide(this, 12));
     }
 
     private View taskRow(String id, String title, String label, boolean done, Tasks.Row row) {
@@ -255,7 +249,7 @@ public class MainActivity extends Activity {
         box.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.GREEN));
         box.setMinWidth(Ui.dp(this, 48));
         box.setMinHeight(Ui.dp(this, 48));
-        box.setContentDescription((done ? "Put back: " : "Mark done: ") + title);
+        box.setContentDescription((done ? "Put back: " : "Mark complete: ") + title);
         box.setOnClickListener(v -> {
             if (!Ui.ok(this, Tasks.setDone(id, !done))) redraw();
         });
@@ -269,64 +263,12 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    // ---- Notes ---------------------------------------------------------------------------
-
-    private void addNoteField() {
-        EditText field = Ui.field(this, "Type a note (numbers, names, anything)");
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
-        field.setMaxLines(5);
-        field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(Notes.MAX_TEXT)});
-        field.setText(noteDraft);
-        field.addTextChangedListener(new Watch(s -> noteDraft = s));
-        page.addView(field, Ui.wide(this, 14));
-        page.addView(Ui.button(this, "Add note", true, () -> {
-            if (Ui.ok(this, Notes.add(field.getText().toString()))) field.setText("");
-        }), Ui.wide(this, 10));
-    }
-
-    private void drawNotes() {
-        List<Notes.Note> notes = Notes.all();
-        if (notes.isEmpty()) {
-            list.addView(Ui.text(this, "No notes yet. Notes show up on the glasses under Notes. Pin one to keep it on the dashboard.", 16, Ui.SOFT), Ui.wide(this, 6));
-        }
-        for (Notes.Note n : notes) {
-            LinearLayout card = Ui.card(this);
-            if (n.pinned) card.addView(Ui.text(this, "Pinned to the dashboard", 14, Ui.GREEN));
-            TextView words = Ui.text(this, n.text, 17, Ui.TEXT);
-            words.setTextIsSelectable(true);
-            card.addView(words);
-            LinearLayout row = Ui.row(this);
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            p.rightMargin = Ui.dp(this, 8);
-            row.addView(Ui.button(this, n.pinned ? "Unpin" : "Pin", false, () -> Ui.ok(this, Notes.pin(n.id, !n.pinned))), p);
-            row.addView(Ui.button(this, "Edit", false, () -> editNote(n)), p);
-            row.addView(Ui.button(this, "Delete", false, () -> Ui.sure(this, "Delete this note?", n.text, "Delete", () -> Ui.ok(this, Notes.delete(n.id)))),
-                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            card.addView(row, Ui.wide(this, 12));
-            list.addView(card, Ui.wide(this, 10));
-        }
-    }
-
-    private void editNote(Notes.Note n) {
-        EditText field = Ui.field(this, "Note");
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(Notes.MAX_TEXT)});
-        field.setText(n.text);
-        LinearLayout box = Ui.column(this);
-        int p = Ui.dp(this, 20);
-        box.setPadding(p, p / 2, p, 0);
-        box.addView(field, Ui.wide());
-        new android.app.AlertDialog.Builder(this).setTitle("Edit note").setView(box)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Save", (d, w) -> Ui.ok(this, Notes.edit(n.id, field.getText().toString()))).show();
-    }
-
     // ---- Texts ---------------------------------------------------------------------------
 
     private void drawTexts() {
         if (!hasAccess(this)) {
             list.addView(Ui.text(this, "DailyHUD needs notification access to see your texts.", 16, Ui.TEXT), Ui.wide(this, 6));
-            list.addView(Ui.button(this, "Go to Setup", true, () -> open(3)), Ui.wide(this, 14));
+            list.addView(Ui.button(this, "Go to Setup", true, () -> open(2)), Ui.wide(this, 14));
             return;
         }
         List<MsgStore.Entry> all = MsgStore.snapshot();

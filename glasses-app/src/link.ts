@@ -93,12 +93,8 @@ export interface Task {
   title: string
   label: string
   today: boolean
-}
-
-export interface Note {
-  id: string
-  text: string
-  pinned: boolean
+  /** Marked urgent on the phone: it stays on the dashboard. */
+  urgent?: boolean
 }
 
 /** Everything the phone app knows that the glasses show. */
@@ -109,8 +105,7 @@ export interface Hub {
   missed: string[]
   battery: { phone: number; glasses: number }
   today: { state: string; problem: string; open?: number; due: number; tasks: Task[] }
-  calendar: { allowed: boolean; events: string[] }
-  notes: Note[]
+  calendar: { allowed: boolean; today?: string[]; tomorrow?: string[] }
   /** Quick contacts: the phone's Favorites. Only names and ids come here, never numbers. */
   people: { allowed: boolean; canText: boolean; canCall: boolean; list: Person[] }
   /** False when the phone app is an older version that only knows about texts. */
@@ -124,7 +119,6 @@ interface Reply extends Partial<Omit<Hub, 'full'>> {
   answer?: string
   detail?: string
   draft?: Draft
-  notesV?: number
 }
 
 async function call(request: Record<string, unknown>, waitMs = 4000): Promise<Reply> {
@@ -189,14 +183,9 @@ const NOTHING = {
   missed: [] as string[],
   battery: { phone: -1, glasses: -1 },
   today: { state: 'old', problem: '', due: 0, tasks: [] as Task[] },
-  calendar: { allowed: false, events: [] as string[] },
+  calendar: { allowed: false, today: [] as string[], tomorrow: [] as string[] },
   people: { allowed: false, canText: false, canCall: false, list: [] as Person[] },
-  notes: [] as Note[],
 }
-
-// The notes are only sent again when they have changed; until then the last ones stand.
-let notes: Note[] = []
-let notesV = -1
 
 /**
  * Waits until the phone app says something has changed (a new text, a call), or about 25 seconds.
@@ -212,18 +201,13 @@ export async function waitChange(seen: number): Promise<number> {
 }
 
 export async function hub(): Promise<Hub> {
-  const reply = await call({ op: 'hub', notesV })
+  const reply = await call({ op: 'hub' })
   if (!reply.ok && reply.error === 'Unknown request') {      // older phone app: texts only
     const basic = await list()
     return { ...NOTHING, ...basic, full: false }
   }
   if (!reply.ok) throw new LinkError('refused', reply.error ?? 'refused')
-  if (reply.notes) {
-    notes = reply.notes
-    notesV = reply.notesV ?? -1
-  }
   return {
-    notes,
     access: reply.access === true,
     messages: reply.messages ?? [],
     call: reply.call ?? NOTHING.call,
@@ -239,21 +223,6 @@ export async function hub(): Promise<Hub> {
 export async function taskDone(id: string): Promise<void> {
   const reply = await call({ op: 'taskDone', id }, 14000)
   if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not mark it done')
-}
-
-export async function noteAdd(text: string): Promise<void> {
-  const reply = await call({ op: 'noteAdd', text })
-  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not save it')
-}
-
-export async function notePin(id: string, on: boolean): Promise<void> {
-  const reply = await call({ op: 'notePin', id, on })
-  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not pin it')
-}
-
-export async function noteDelete(id: string): Promise<void> {
-  const reply = await call({ op: 'noteDelete', id })
-  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not delete it')
 }
 
 /** Adds a task to the list on the phone. */

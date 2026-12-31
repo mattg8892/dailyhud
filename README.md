@@ -1,12 +1,12 @@
 # DailyHUD
 
-Texts, calls, tasks, notes and Claude on RayNeo iO glasses.
+Texts, calls, tasks and Claude on RayNeo iO glasses.
 
 **Status: early test version. Not released yet.**
 
 DailyHUD has two parts:
 
-- **Phone app** (Android 13 or newer recommended), in `app/`. It keeps your tasks and notes and does the talking to other services.
+- **Phone app** (Android 13 or newer recommended), in `app/`. It keeps your tasks and does the talking to other services.
 - **Glasses app**, in `glasses-app/`. It runs in the RayNeo app and shows everything on the lens.
 
 iPhone is not supported: it does not let an app see or answer other apps' notifications.
@@ -14,13 +14,13 @@ iPhone is not supported: it does not let an app see or answer other apps' notifi
 ## What it does
 
 - Shows new texts and lets you answer by voice. Text or call your starred contacts.
-- Keeps a task list and quick notes, added by voice or on the phone.
-- Shows your calendar through tomorrow.
+- Keeps a task list, added by voice or on the phone.
+- Shows today's and tomorrow's calendar.
 - Answers questions with Claude, using **your own Anthropic API key**. Claude can suggest a text, a call or a task; nothing happens until you press.
 
 ## Privacy
 
-There is no DailyHUD server, account, ads or analytics. Tasks, notes and your key stay on your phone; the key is encrypted with Android's Keystore.
+There is no DailyHUD server, account, ads or analytics. Tasks and your key stay on your phone; the key is encrypted with Android's Keystore.
 
 What leaves the phone:
 

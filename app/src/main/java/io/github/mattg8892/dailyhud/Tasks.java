@@ -36,7 +36,7 @@ final class Tasks {
 
     static final int MAX_OPEN = 300;
     private static final int MAX_DONE = 200;       // finished tasks kept, newest first
-    private static final int MAX_TITLE = 300;
+    private static final int MAX_TITLE = 400;
 
     private static File file;
     private static Runnable onChange = () -> {};
@@ -48,6 +48,11 @@ final class Tasks {
         file = new File(dir, "tasks.json");
         onChange = changed;
         tasks = new ArrayList<>();
+        load();
+        takeNotes(dir);
+    }
+
+    private static void load() {
         try {
             String text = Disk.read(file);
             if (text == null) return;
@@ -66,6 +71,36 @@ final class Tasks {
         } catch (Exception e) {
             tasks = new ArrayList<>();
             Disk.setAside(file);
+        }
+    }
+
+    /**
+     * Version 0.1 kept notes in a file of their own. They become tasks, once: a pinned note becomes an
+     * urgent task. The old file is only put away after the tasks are safely on disk, and a note that is
+     * already a task is never added twice.
+     */
+    private static void takeNotes(File dir) {
+        File old = new File(dir, "notes.json");
+        try {
+            String text = Disk.read(old);
+            if (text == null) return;
+            JSONArray arr = new JSONObject(text).getJSONArray("notes");
+            List<Task> next = copy();
+            long now = System.currentTimeMillis();
+            for (int i = arr.length() - 1; i >= 0; i--) {              // the file is newest first
+                JSONObject o = arr.getJSONObject(i);
+                String title = clean(o.getString("text"));
+                if (title.isEmpty() || find(next, o.getString("id")) != null) continue;
+                Task t = new Task();
+                t.id = o.getString("id");
+                t.title = title;
+                t.urgent = o.optBoolean("pinned", false);
+                t.created = now + arr.length() - i;
+                next.add(t);
+            }
+            if (save(next) == null) old.renameTo(new File(dir, "notes-moved-to-tasks.json"));
+        } catch (Exception e) {
+            // Left where it is: nothing is lost, and it is tried again next time.
         }
     }
 

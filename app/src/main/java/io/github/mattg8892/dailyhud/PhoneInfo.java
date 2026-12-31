@@ -14,10 +14,9 @@ import android.os.Build;
 import android.provider.CalendarContract;
 
 import java.lang.reflect.Method;
-import java.text.SimpleDateFormat;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.Calendar;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -51,7 +50,7 @@ final class PhoneInfo {
     private static long glassesAt;
     private static int glassesLast = -1;
     private static long eventsAt;
-    private static List<String> eventsLast = new ArrayList<>();
+    private static List<Agenda.Event> eventsLast = new ArrayList<>();
 
     /** Read at most once a minute: the glasses ask every couple of seconds. */
     static synchronized int glassesBattery(Context context) {
@@ -63,13 +62,21 @@ final class PhoneInfo {
         return glassesLast;
     }
 
-    static synchronized List<String> events(Context context) {
+    /** The calendar lines for today (0) or tomorrow (1). The calendar itself is read at most once a minute. */
+    static synchronized List<String> events(Context context, int daysAhead) {
         long now = System.currentTimeMillis();
         if (now - eventsAt > 60_000 || (eventsLast.isEmpty() && now - eventsAt > 5_000)) {
             eventsAt = now;
             eventsLast = readEvents(context);
         }
-        return eventsLast;
+        return Agenda.day(eventsLast, LocalDate.now().plusDays(daysAhead), now, ZoneId.systemDefault());
+    }
+
+    /** Both days in one list, for Claude. */
+    static List<String> events(Context context) {
+        List<String> out = new ArrayList<>(events(context, 0));
+        for (String line : events(context, 1)) out.add("Tomorrow " + line);
+        return out;
     }
 
     private static int readGlassesBattery(Context context) {
@@ -99,36 +106,20 @@ final class PhoneInfo {
         return has(context, Manifest.permission.READ_CALENDAR);
     }
 
-    /** Events from an hour ago through tomorrow night, soonest first, as short lines. */
-    private static List<String> readEvents(Context context) {
-        List<String> out = new ArrayList<>();
+    /** Every event around today and tomorrow. A day extra on both sides: all-day events are kept in UTC. */
+    private static List<Agenda.Event> readEvents(Context context) {
+        List<Agenda.Event> out = new ArrayList<>();
         if (!canReadCalendar(context)) return out;
+        long day = 24 * 60 * 60_000L;
         long now = System.currentTimeMillis();
-        Calendar end = Calendar.getInstance();
-        end.add(Calendar.DAY_OF_YEAR, 1);
-        end.set(Calendar.HOUR_OF_DAY, 23);
-        end.set(Calendar.MINUTE, 59);
-        Calendar today = Calendar.getInstance();
         Uri.Builder uri = CalendarContract.Instances.CONTENT_URI.buildUpon();
-        ContentUris.appendId(uri, now - 60 * 60 * 1000);
-        ContentUris.appendId(uri, end.getTimeInMillis());
+        ContentUris.appendId(uri, now - 2 * day);
+        ContentUris.appendId(uri, now + 3 * day);
         String[] cols = {CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN,
                 CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY};
         try (Cursor c = context.getContentResolver().query(uri.build(), cols, null, null, CalendarContract.Instances.BEGIN + " ASC")) {
-            SimpleDateFormat time = new SimpleDateFormat("h:mm a", Locale.US);
-            while (c != null && c.moveToNext() && out.size() < 8) {
-                String title = c.getString(0);
-                long begin = c.getLong(1);
-                long finish = c.getLong(2);
-                boolean allDay = c.getInt(3) != 0;
-                if (title == null || title.trim().isEmpty()) title = "(no title)";
-                if (!allDay && finish < now) continue;                 // already over
-                Calendar day = Calendar.getInstance();
-                day.setTimeInMillis(begin);
-                boolean isToday = day.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR);
-                if (allDay && !isToday && begin < now) continue;       // yesterday's all-day event
-                String when = allDay ? "All day" : time.format(new Date(begin));
-                out.add((isToday ? "" : "Tomorrow ") + when + "  " + title.trim());
+            while (c != null && c.moveToNext() && out.size() < 300) {
+                out.add(new Agenda.Event(c.getString(0), c.getLong(1), c.getLong(2), c.getInt(3) != 0));
             }
         } catch (RuntimeException ignored) {
             // No calendar on this phone, or access was taken away.

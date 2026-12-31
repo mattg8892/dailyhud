@@ -28,12 +28,9 @@ import java.util.concurrent.Executors;
  *   {"t": key, "op": "list"}
  *   {"t": key, "op": "reply", "key": messageKey, "text": "..."}
  *   {"t": key, "op": "ignore", "key": messageKey}
- *   {"t": key, "op": "hub"}                      texts, calls, battery, tasks, notes, calendar
+ *   {"t": key, "op": "hub"}                      texts, calls, battery, tasks, calendar
  *   {"t": key, "op": "taskDone", "id": taskId}
  *   {"t": key, "op": "taskAdd", "title": "..."}
- *   {"t": key, "op": "noteAdd", "text": "..."}
- *   {"t": key, "op": "notePin", "id": noteId, "on": true | false}
- *   {"t": key, "op": "noteDelete", "id": noteId}
  *   {"t": key, "op": "call", "action": "answer" | "decline"}
  *   {"t": key, "op": "ask", "q": "..."}          starts a question for Claude
  *   {"t": key, "op": "text", "id": personId, "text": "..."}   a new text to a quick contact
@@ -215,27 +212,19 @@ final class Bridge {
                 int due = 0;
                 for (Tasks.Row t : Tasks.open()) {
                     if (t.today) due++;
-                    if (tasks.length() < 12) {
+                    if (tasks.length() < 30) {
                         tasks.put(new JSONObject().put("id", t.id).put("title", t.title)
-                                .put("label", t.label).put("today", t.today));
+                                .put("label", t.label).put("today", t.today).put("urgent", t.urgent));
                     }
                 }
                 out.put("today", new JSONObject().put("state", "ok")
                         .put("problem", "").put("open", Tasks.open().size()).put("due", due).put("tasks", tasks));
-                // The notes are only sent again when they have changed since the glasses last got them.
-                long version = Notes.version();
-                if (in.optLong("notesV", -1) != version) {
-                    JSONArray notes = new JSONArray();
-                    for (Notes.Note n : Notes.all()) notes.put(new JSONObject().put("id", n.id).put("text", n.text).put("pinned", n.pinned));
-                    out.put("notes", notes);
-                }
-                out.put("notesV", version);
                 JSONArray people = new JSONArray();
                 for (People.Person p : People.list(app)) people.put(new JSONObject().put("id", p.id).put("name", p.name));
                 out.put("people", new JSONObject().put("allowed", People.canRead(app))
                         .put("canText", People.canText(app)).put("canCall", People.canCall(app)).put("list", people));
                 out.put("calendar", new JSONObject().put("allowed", PhoneInfo.canReadCalendar(app))
-                        .put("events", new JSONArray(PhoneInfo.events(app))));
+                        .put("today", new JSONArray(PhoneInfo.events(app, 0))).put("tomorrow", new JSONArray(PhoneInfo.events(app, 1))));
                 return out;
             }
             case "text": {
@@ -258,12 +247,6 @@ final class Bridge {
                 if (failed == null) return out.put("ok", true);
                 return out.put("ok", false).put("error", failed);
             }
-            case "noteAdd":
-                return result(out, Notes.add(in.optString("text", "")));
-            case "notePin":
-                return result(out, Notes.pin(in.optString("id", ""), in.optBoolean("on", true)));
-            case "noteDelete":
-                return result(out, Notes.delete(in.optString("id", "")));
             case "call": {
                 String failed = CallWatch.act(app, in.optString("action", ""));
                 if (failed == null) return out.put("ok", true);
@@ -294,10 +277,6 @@ final class Bridge {
             default:
                 return out.put("ok", false).put("error", "Unknown request");
         }
-    }
-
-    private static JSONObject result(JSONObject out, String failed) throws Exception {
-        return failed == null ? out.put("ok", true) : out.put("ok", false).put("error", failed);
     }
 
     private static String readLine(InputStream in) throws Exception {

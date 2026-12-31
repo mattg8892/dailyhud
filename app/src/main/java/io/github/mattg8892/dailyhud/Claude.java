@@ -174,7 +174,7 @@ final class Claude {
                 return yes("Call " + to + "?").put("action", new JSONObject().put("kind", "call").put("to", to));
             case "add_task":
                 if (title.isEmpty()) return yes("What should the task say?");
-                return yes("Add to your list: " + title).put("action", new JSONObject().put("kind", "add").put("to", title));
+                return yes("Add to your tasks: " + title).put("action", new JSONObject().put("kind", "add").put("to", title));
             case "mark_done": {
                 String wanted = title.toLowerCase(Locale.US);
                 List<Tasks.Row> hits = new ArrayList<>();
@@ -183,7 +183,7 @@ final class Claude {
                     for (Tasks.Row t : tasks) if (t.title.toLowerCase(Locale.US).contains(wanted)) hits.add(t);
                 }
                 if (hits.size() != 1) return yes("I could not tell which task you meant. Say its name again.");
-                return yes("Mark done: " + hits.get(0).title)
+                return yes("Mark complete: " + hits.get(0).title)
                         .put("action", new JSONObject().put("kind", "done").put("id", hits.get(0).id).put("to", hits.get(0).title));
             }
             default:

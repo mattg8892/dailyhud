@@ -113,6 +113,14 @@ const tests: Array<[string, () => Promise<void>]> = [
     m.press(); assert.equal(at(), 'dictate'); await speak('Yes, on my way'); m.press()
     await until('sent', () => at() === 'home'); const r = phone.log.filter(q => q.op === 'reply'); assert.equal(r.length, 1); assert.equal(r[0].text, 'Yes, on my way'); assert.equal(m.bellCount.get(), '')
   }],
+  ['a long reply is shown whole, from its first word, whatever the scroll setting', async () => {
+    const long = 'First I have to stop at the yard and drop off the truck, then I will pick up the parts, and after that I should be able to get over to your place by around six thirty tonight.'
+    for (const speed of [8, 0, 1]) {
+      m.collapse(); m.setScroll(speed, false); phone.messages = [{ key: 'long' + speed, who: 'Ann', app: 'Messages', text: 'When?', when: 70 + speed, gone: false }]; await m.refresh(); m.press(); await speak(long); assert.equal(m.dictText.get(), long, `speed ${speed}`)
+    }
+    scrolls.length = 0; await until('reached the end', () => scrolls.some(Number.isNaN), 9000); const n = scrolls.length; await until('starts over', () => scrolls.length > n + 5, 9000); assert.equal(at(), 'dictate')
+    m.setScroll(0, false); m.collapse(); m.press(); m.press(); phone.ask = { state: 'done', answer: 'Reply', draft: { kind: 'reply', id: 'long1', name: 'Ann', text: long } }; await speak('reply to Ann'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmText.get(), long); scrolls.length = 0; await until('moves', () => scrolls.length > 5, 11000); m.collapse(); phone.messages = []; m.setScroll(8, false); await m.refresh()
+  }],
   ['a short text flashes, stays 12 seconds, then leaves', async () => {
     phone.messages = [{ key: 'k2', who: 'Ann', app: 'Messages', text: 'Call me', when: 6, gone: false }]; await m.refresh(); const t = Date.now()
     await until('outline off', () => m.cardFrame.get() === 0, 600); await wait(3200); assert.equal(m.cardFrame.get(), 1); assert.equal(at(), 'card')

@@ -798,6 +798,7 @@ function askOffer(title: string, text: string, yes: string, action: () => Promis
   put(confirmYes, yes)
   nav.push('offer')
   enter()
+  reviewScroll(text, offerScroller, () => route() === 'offer' && confirmText.get() === text)
 }
 
 /** What Claude proposed from a spoken request: shown for a press, never done on its own. */
@@ -1856,6 +1857,7 @@ function askConfirm(title: string, text: string, yes: string, action: () => Prom
   put(confirmYes, yes)
   nav.push('confirm')
   enter()
+  reviewScroll(text, confirmScroller, () => route() === 'confirm' && confirmText.get() === text)
 }
 
 function askToSend(text: string): void {
@@ -2002,32 +2004,49 @@ function stopReviewScroll(): void {
   revMover = undefined
 }
 
-/** A long message being checked: it starts at the top and moves up at the reading speed, like a text does. */
-function reviewScroll(text: string): void {
+const CHECK_SEC = 3            // seconds a line when auto-scroll is off: a message being checked always moves
+const CHECK_REST_MS = 4000     // rest at the end before it is shown from the top again
+const CHECK_TIMES = 3
+export const confirmScroller: ScrollController = scrollController()
+export const offerScroller: ScrollController = scrollController()
+
+/**
+ * Your own words, before they are sent: always whole, from the top. When they do not fit they glide up at the
+ * reading speed, rest at the end, and start over, whatever the scroll setting for incoming texts is.
+ */
+function reviewScroll(text: string, box: ScrollController, up: () => boolean): void {
   stopReviewScroll()
-  nudge(() => dictScroller.scrollTo(0))
-  const sec = scrollSec()
-  const end = Math.max(0, paginate(text, WRAP_CHARS).length - 3) * LINE_PX
-  if (end <= 0 || sec <= 0) return
-  const still = (): boolean => route() === 'dictate' && !listening && !transcribing && dictText.get() === text
-  let moved = 0
-  // Three unread lines are up first, so it rests three lines' worth before moving.
-  revTimer = setTimeout(() => {
+  nudge(() => box.scrollTo(0))
+  const lines = text.split('\n').reduce((n, part) => n + paginate(part, WRAP_CHARS).length, 0)
+  const end = Math.max(0, lines - 3) * LINE_PX
+  if (end <= 0) return
+  const sec = scrollSec() > 0 ? scrollSec() : CHECK_SEC
+  const step = LINE_PX * TICK_MS / (sec * 1000)
+  let times = 0
+  const pass = (): void => {
     revTimer = undefined
-    if (!still()) return
-    const step = LINE_PX * TICK_MS / (sec * 1000)
+    if (!up()) return
+    let moved = 0
     let ticks = 0
     revMover = setInterval(() => {
-      if (!still()) { stopReviewScroll(); return }
+      if (!up()) { stopReviewScroll(); return }
       moved += step
-      nudge(() => dictScroller.scrollBy(step))
+      nudge(() => box.scrollBy(step))
       if (++ticks % 8 === 0) awake()                    // reading is not idling
-      if (moved >= end) {
-        stopReviewScroll()
-        nudge(() => dictScroller.scrollToEnd({ animated: true }))
-      }
+      if (moved < end) return
+      stopReviewScroll()
+      nudge(() => box.scrollToEnd({ animated: true }))  // the line estimate may be a little short
+      if (++times >= CHECK_TIMES) return
+      revTimer = setTimeout(() => {
+        if (!up()) return
+        nudge(() => box.scrollTo(0))
+        rest()
+      }, CHECK_REST_MS)
     }, TICK_MS)
-  }, 3 * sec * 1000)
+  }
+  // Three unread lines are up first, so it rests three lines' worth before moving.
+  const rest = (): void => { revTimer = setTimeout(pass, 3 * sec * 1000) }
+  rest()
 }
 
 function showDictation(): void {
@@ -2046,16 +2065,9 @@ function showDictation(): void {
     } else put(dictText, cued ? (hands ? 'Speak now.\nStops when you pause.' : 'Speak now.\nStops after 5 quiet seconds, or press.') : 'Get ready…')
     return
   }
-  // Three lines fit. A longer message is shown whole, from the top, and scrolls like an incoming
-  // text. With scrolling switched off (or set to pages) it shows its end instead.
-  const whole = text.replace(/\s+/g, ' ').trim()
-  if (flowing() && paginate(whole, WRAP_CHARS).length > 3) {
-    dictText.set(whole)
-    reviewScroll(whole)
-    return
-  }
-  nudge(() => dictScroller.scrollTo(0))
-  dictText.set(text.length > PAGE_CHARS ? `…${text.slice(text.length - PAGE_CHARS + 1)}` : text || '…')
+  const whole = text.replace(/\s+/g, ' ').trim() || '…'
+  dictText.set(whole)
+  reviewScroll(whole, dictScroller, () => route() === 'dictate' && !listening && !transcribing && dictText.get() === whole)
 }
 
 /** Listening is over: show the words with Send (or Ask) as the first button. */

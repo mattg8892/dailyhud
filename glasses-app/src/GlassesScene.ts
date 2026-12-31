@@ -1,6 +1,6 @@
 import { Column, Custom, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
-  BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
+  BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmScroller, confirmText, confirmTitle, offerScroller,
   confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
@@ -544,7 +544,7 @@ function Confirm(): UI {
   return Column({}, [
     Text({ str: confirmTitle, maxLines: 1 }).style(TITLE),
     Space(6),
-    Text({ str: confirmText, maxLines: 3 }).style(BODY),
+    Reader(confirmText, confirmScroller),
     Space(8),
     Row({ align: 'center' }, [
       Key('confirm', 0, confirmYes, 164),
@@ -559,7 +559,7 @@ function Offer(): UI {
   return Column({}, [
     Text({ str: confirmTitle, maxLines: 1 }).style(TITLE),
     Space(6),
-    Text({ str: confirmText, maxLines: 3 }).style(BODY),
+    Reader(confirmText, offerScroller),
     Space(8),
     Row({ align: 'center' }, [
       Key('offer', 0, confirmYes, 164),

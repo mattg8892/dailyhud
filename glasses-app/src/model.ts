@@ -37,8 +37,10 @@ export const cornerBattery = state('')    // "Glasses 76%" or "Phone 82%"
 export const cornerLine = state('')       // the one centered line: time, date, temperature, battery
 export const peek = state('')
 export const navDistance = state('')
-export const navTurn = state('')
-export const navArrive = state('')
+export const navRoad = state('')
+export const navArrow = state('@nav-straight.svg')
+export const navArrowOn = state(0)
+const ARROWS = ['straight', 'left', 'right', 'slight-left', 'slight-right', 'sharp-left', 'sharp-right', 'uturn-left', 'uturn-right', 'round', 'end']
 
 // The dashboard and its cards
 export const dashTitle = state('')
@@ -895,8 +897,10 @@ function showHome(): void {
   // directions go too: an old turn is worse than none.
   const go = notice ? undefined : info.nav
   put(navDistance, go ? go.distance || 'Next' : '')
-  put(navTurn, go ? clip(go.turn, 70) : '')
-  put(navArrive, go ? clip(missedLine || go.arrive, 44) : '')
+  put(navRoad, go ? clip(go.road || go.turn, 44) : '')
+  const arrow = ARROWS.includes(go?.arrow ?? '') ? go!.arrow! : ''
+  if (arrow) put(navArrow, `@nav-${arrow}.svg`)
+  put(navArrowOn, arrow ? 1 : 0)
   put(peek, go ? '' : missedLine || notice)
 }
 

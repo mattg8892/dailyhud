@@ -1,7 +1,7 @@
 import { Column, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
   BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
-  confirmYes, cornerLine, dashText, navArrive, navDistance, navTurn, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
+  confirmYes, cornerLine, dashText, navArrow, navArrowOn, navDistance, navRoad, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
 import { noteKey } from './crown'
@@ -110,10 +110,13 @@ function Home(): UI {
     // The same goes for the directions, which lie over it: only one of the two ever holds words.
     Stack({ gravity: 'topCenter' }, [
       Text({ str: peek, maxLines: 3, align: 'center', gravity: 'topCenter' }).style({ width: 508, height: 160, fontSize: 24, textColor: GREEN }),
-      Column({ align: 'center' }, [
-        Text({ str: navDistance, maxLines: 1, align: 'center', gravity: 'center' }).style({ width: 508, height: 60, fontSize: 46, textColor: GREEN }),
-        Text({ str: navTurn, maxLines: 2, align: 'center', gravity: 'topCenter' }).style({ width: 508, height: 70, fontSize: 26, textColor: GREEN }),
-        Text({ str: navArrive, maxLines: 1, align: 'center', gravity: 'center' }).style({ width: 508, height: 26, fontSize: 18, textColor: DIM }),
+      // Directions keep to the left edge: arrow, distance, road. The middle and the right stay dark.
+      Row({}, [
+        Column({}, [
+          Image({ res: navArrow }).style({ width: 72, height: 72, opacity: navArrowOn }),
+          Text({ str: navDistance, maxLines: 1 }).style({ width: 170, height: 40, fontSize: 30, textColor: GREEN }),
+          Text({ str: navRoad, maxLines: 2 }).style({ width: 170, height: 48, fontSize: 18, textColor: DIM }),
+        ]).style({ width: 170, height: 160 }),
       ]).style({ width: 508, height: 160 }),
     ]).style({ width: 508, height: 160 }),
   ]).style(SCREEN)

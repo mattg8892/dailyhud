@@ -4,7 +4,7 @@ export const KEY = 'abcdefghjkmnpqrstuvwxyz2'
 export const phone = {
   up: true, heard: '', ask: { state: 'done', answer: 'ok' } as Record<string, unknown>, v: 1, addFail: '', eventFail: '', today: ['3:00 PM  Dentist'] as string[], tomorrow: ['All day  Trash day', '10:30 AM  Brunch'] as string[],
   messages: [] as Array<Record<string, unknown>>, tasks: [] as Array<{ id: string; title: string; label: string; today: boolean; urgent?: boolean }>, audio: 0,
-  nav: undefined as undefined | { distance: string; turn: string; arrive: string },
+  nav: undefined as undefined | { distance: string; turn: string; arrive: string; arrow?: string; road?: string },
   alerts: [] as Array<{ id: string; app: string; text: string }>,
   people: [{ id: '7', name: 'Sam' }], call: { ringing: false, who: '', since: 0, canAnswer: true, canDecline: true },
   log: [] as Array<Record<string, unknown>>,

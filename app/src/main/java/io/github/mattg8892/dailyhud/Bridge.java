@@ -232,7 +232,7 @@ final class Bridge {
                 for (Alerts.Alert a : Alerts.list(System.currentTimeMillis())) alerts.put(new JSONObject().put("id", a.id).put("app", a.app).put("text", a.text));
                 out.put("alerts", alerts);
                 Nav.Step step = Nav.now();
-                if (step != null) out.put("nav", new JSONObject().put("distance", step.distance).put("turn", step.turn).put("arrive", step.arrive));
+                if (step != null) out.put("nav", new JSONObject().put("distance", step.distance).put("turn", step.turn).put("arrive", step.arrive).put("arrow", step.arrow).put("road", step.road));
                 return out;
             }
             case "alertDone":

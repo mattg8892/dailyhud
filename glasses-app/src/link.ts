@@ -118,6 +118,9 @@ export interface Nav {
   distance: string
   turn: string
   arrive: string
+  /** Which arrow to draw (a nav-….svg), or empty when Maps does not say which way. */
+  arrow?: string
+  road?: string
 }
 
 export interface Hub {

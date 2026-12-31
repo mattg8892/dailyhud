@@ -137,6 +137,30 @@ public class StoreTest {
         assertEquals("a street name with a number is no distance", "|Continue on 7 Mile Rd|", nav("Continue on 7 Mile Rd", "", ""));
     }
 
+    @Test public void whichArrowAndWhichRoad() {
+        String[][] want = {
+            {"Use the right 2 lanes to turn slightly right onto US-10 (signs for I-39 N/Portage)", "slight-right", "US-10"},
+            {"Turn right onto Green Bay Rd", "right", "Green Bay Rd"},
+            {"Turn left onto Right Fork Rd", "left", "Right Fork Rd"},
+            {"Use the left lane to turn left onto 60th St", "left", "60th St"},
+            {"Continue onto Left Hand Dr", "straight", "Left Hand Dr"},
+            {"Continue on Right Fork Rd", "straight", "Continue on Right Fork Rd"},
+            {"Keep left at the fork", "slight-left", "Keep left at the fork"},
+            {"Make a U-turn at 7th Ave", "uturn-left", "Make a U-turn at 7th Ave"},
+            {"Sharp left onto Pine St", "sharp-left", "Pine St"},
+            {"Take the exit on the right onto WI-50 W", "slight-right", "WI-50 W"},
+            {"Take exit 344 for WI-50", "", "Take exit 344 for WI-50"},
+            {"At the roundabout, take the 2nd exit onto Main St", "round", "2nd exit, Main St"},
+            {"Your destination is on the right", "end", "Your destination is on the right"},
+            {"Head north on 4th St", "straight", "Head north on 4th St"},
+            {"Stay on I-39", "straight", "Stay on I-39"},
+            {"Use any lane to merge onto I-94 E", "", "I-94 E"},
+        };
+        for (String[] w : want) assertEquals(w[1] + "|" + w[2], Nav.arrowFor(w[0]) + "|" + Nav.roadIn(w[0]));
+        Nav.Step s = Nav.parse("8.0 mi · Use the right 2 lanes to turn slightly right onto US-10 (signs for I-39 N/Portage)", "", "Arrive 11:31 AM");
+        assertEquals("8.0 mi|slight-right|US-10", s.distance + "|" + s.arrow + "|" + s.road);
+    }
+
     @Test public void directionsComeAndGo() {
         Nav.clear();
         assertTrue(Nav.put("k", "500 ft", "Turn right", "", "raw"));

@@ -4,6 +4,7 @@ import {
   confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
+import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pvLine1, pvLine2, pvText, pvWho, strips, tones } from './model'
 import { noteKey } from './crown'
 import { drawPlain, drawSheet } from './map'
 import { GLIDE_MS, MARKER, SHEET, WINDOW, ZOOM, mapOn, mapTurn, plainOn, plainPrint, prints, sheetOn, slideX, slideY } from './trip'
@@ -220,8 +221,153 @@ function AlertCard(): UI {
   ]).style(SCREEN)
 }
 
-// The dashboard: the top line, a row of tiles with live numbers, and two lines on what needs attention.
-function Dash(): UI {
+// ---- The dashboard, in five styles -----------------------------------------------------------
+
+const NAMES = ['Texts', 'Today', 'Tomorrow', 'Claude', 'People', 'Tasks', 'Close']
+
+function Line(width: number, height: number): UI {
+  return Stack({}, []).style({ width, height, background: DIM })
+}
+
+/** The bar under the highlighted item. */
+function Bar(i: number, width: number, height = 4): UI {
+  return Stack({}, []).style({ width, height, borderRadius: 2, background: { normal: rings.dash[i], focused: GREEN } })
+}
+
+// A name with its count at the far end; the highlighted one is bright, with a mark before it and a bar under it.
+function Item(i: number, width: number, fontSize: number, height: number): UI {
+  return Row({ align: 'start' }, [
+    Text({ str: '›', maxLines: 1 }).style({ width: 16, fontSize, textColor: rings.dash[i] }),
+    Column({}, [
+      Text({ str: NAMES[i], maxLines: 1 }).style({ height: height - 5, fontSize, textColor: tones[i] }),
+      Bar(i, Math.round(NAMES[i].length * fontSize * 0.5)),
+    ]).style({ width: width - 52, height }),
+    Stack({ gravity: 'topEnd' }, [
+      Text({ str: counts[i], maxLines: 1 }).style({ fontSize, textColor: tones[i] }),
+    ]).style({ width: 36, height }),
+  ]).style({ width, height, focusable: builtInFocus }).onClick(() => run('dash', i))
+}
+
+function CloseMark(): UI {
+  return Column({ align: 'center' }, [
+    Text({ str: '×', maxLines: 1 }).style({ height: 26, fontSize: 24, textColor: tones[6] }),
+    Bar(6, 20),
+  ]).style({ width: 28, height: 30, focusable: builtInFocus }).onClick(() => run('dash', 6))
+}
+
+// A. The list down the left, and a roomy preview of the highlighted item beside it.
+function SideDash(): UI {
+  return Column({}, [
+    Row({}, [
+      Text({ str: dashTitle, maxLines: 1 }).style({ width: 480, height: 30, fontSize: 18, textColor: GREEN }),
+      CloseMark(),
+    ]),
+    Row({}, [
+      Column({}, [Item(3, 168, 20, 29), Item(0, 168, 20, 29), Item(1, 168, 20, 29), Item(2, 168, 20, 29), Item(4, 168, 20, 29), Item(5, 168, 20, 29)]).style({ width: 168, height: 174 }),
+      Space(12),
+      Line(1, 170),
+      Space(14),
+      // Two faces, and only one ever holds words: two texts, or a heading with what is under it.
+      Stack({ gravity: 'topStart' }, [
+        Column({}, [
+          Text({ str: pvHead, maxLines: 1 }).style({ width: 312, height: 28, fontSize: 18, textColor: DIM }),
+          Text({ str: pvBody, maxLines: 5 }).style({ width: 312, height: 142, fontSize: 20, textColor: GREEN }),
+        ]),
+        Column({}, [
+          Text({ str: pvWho[0], maxLines: 1 }).style({ width: 312, height: 26, fontSize: 18, textColor: DIM }),
+          Text({ str: pvText[0], maxLines: 2 }).style({ width: 312, height: 58, fontSize: 20, textColor: GREEN }),
+          Text({ str: pvWho[1], maxLines: 1 }).style({ width: 312, height: 26, fontSize: 18, textColor: DIM }),
+          Text({ str: pvText[1], maxLines: 2 }).style({ width: 312, height: 58, fontSize: 20, textColor: GREEN }),
+        ]),
+      ]).style({ width: 312, height: 172 }),
+    ]),
+  ]).style(SCREEN)
+}
+
+// B. A big clock, the items in two columns, and two lines of preview along the bottom.
+function ClockDash(): UI {
+  return Column({}, [
+    Row({}, [
+      Column({}, [
+        Text({ str: dashTime, maxLines: 1 }).style({ width: 176, height: 72, fontSize: 60, textColor: GREEN }),
+        Text({ str: dashDate, maxLines: 2 }).style({ width: 176, height: 48, fontSize: 18, textColor: DIM }),
+      ]).style({ width: 176, height: 122 }),
+      Space(4),
+      Column({}, [Space(6), Item(3, 134, 20, 36), Item(0, 134, 20, 36), Item(1, 134, 20, 36)]).style({ width: 134, height: 122 }),
+      Space(8),
+      Column({}, [Space(6), Item(2, 156, 20, 36), Item(4, 156, 20, 36), Item(5, 156, 20, 36)]).style({ width: 156, height: 122 }),
+      Space(2),
+      CloseMark(),
+    ]),
+    Line(508, 1),
+    Space(8),
+    Text({ str: pvLine1, maxLines: 1 }).style({ width: 508, height: 30, fontSize: 22, textColor: GREEN }),
+    Text({ str: pvLine2, maxLines: 1 }).style({ width: 508, height: 28, fontSize: 20, textColor: DIM }),
+  ]).style(SCREEN)
+}
+
+function StripItem(i: number, width: number): UI {
+  return Column({ align: 'center' }, [
+    Text({ str: strips[i], maxLines: 1 }).style({ height: 27, fontSize: 18, textColor: tones[i] }),
+    Bar(i, width - 8),
+  ]).style({ width, height: 32, focusable: builtInFocus }).onClick(() => run('dash', i))
+}
+
+function Tick(): UI {
+  return Row({}, [Space(2), Line(1, 18), Space(2)])
+}
+
+// C. Everything on one strip inside a head-up frame, with the preview in the middle.
+function FrameDash(): UI {
+  return Stack({}, [
+    Image({ res: '@dash-frame.svg' }).style({ width: 540, height: 220 }),
+    Column({ align: 'center' }, [
+      Space(14),
+      Text({ str: dashTitle, maxLines: 1 }).style({ height: 28, fontSize: 18, textColor: GREEN }),
+      Space(14),
+      Row({ align: 'start' }, [
+        StripItem(3, 66), Tick(), StripItem(0, 74), Tick(), StripItem(1, 78), Tick(), StripItem(2, 72), Tick(), StripItem(4, 90), Tick(), StripItem(5, 74), Tick(), StripItem(6, 24),
+      ]),
+      Space(16),
+      Text({ str: pvLine1, maxLines: 1, align: 'center', gravity: 'center' }).style({ width: 484, height: 34, fontSize: 24, textColor: GREEN }),
+      Text({ str: pvLine2, maxLines: 1, align: 'center', gravity: 'center' }).style({ width: 484, height: 30, fontSize: 20, textColor: DIM }),
+    ]).style({ width: 540, height: 220 }),
+  ]).style({ width: FULL, height: FULL, background: BLACK })
+}
+
+// D. Claude's orb large on the left, the rest beside it, and two lines of preview.
+function OrbDash(): UI {
+  return Column({}, [
+    Stack({ gravity: 'centerEnd' }, [
+      Text({ str: dashTitle, maxLines: 1 }).style({ fontSize: 18, textColor: DIM }),
+    ]).style({ width: 508, height: 28 }),
+    Row({}, [
+      Column({ align: 'center' }, [
+        Space(6),
+        Orb(96, false),
+        Text({ str: 'Claude', maxLines: 1 }).style({ height: 36, fontSize: 28, textColor: tones[3] }),
+        Bar(3, 92, 5),
+      ]).style({ width: 128, height: 168, focusable: builtInFocus }).onClick(() => run('dash', 3)),
+      Space(14),
+      Column({}, [
+        Space(4),
+        Row({}, [
+          Column({}, [Item(0, 168, 20, 32), Item(1, 168, 20, 32), Item(2, 168, 20, 32)]).style({ width: 168, height: 96 }),
+          Space(24),
+          Column({}, [Item(4, 168, 20, 32), Item(5, 168, 20, 32), Item(6, 168, 20, 32)]).style({ width: 168, height: 96 }),
+        ]),
+        Space(6),
+        Line(366, 1),
+        Space(6),
+        Text({ str: pvLine1, maxLines: 1 }).style({ width: 366, height: 28, fontSize: 20, textColor: GREEN }),
+        Text({ str: pvLine2, maxLines: 1 }).style({ width: 366, height: 26, fontSize: 18, textColor: DIM }),
+      ]).style({ width: 366, height: 170 }),
+    ]),
+  ]).style(SCREEN)
+}
+
+// E. The dashboard: the top line, a row of tiles with live numbers, and two lines on what needs attention.
+function ClassicDash(): UI {
   return Column({ align: 'center' }, [
     TopLine(),
     Space(14),
@@ -237,6 +383,16 @@ function Dash(): UI {
     Space(10),
     Text({ str: dashText, maxLines: 2 }).style({ width: FULL, height: 52, fontSize: 20, textColor: DIM }),
   ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+// The style picked on the phone. The dashboard is built anew each time it opens, so a change shows at once.
+function Dash(): UI {
+  const style = dashStyleNow()
+  if (style === 0) return SideDash()
+  if (style === 1) return ClockDash()
+  if (style === 2) return FrameDash()
+  if (style === 3) return OrbDash()
+  return ClassicDash()
 }
 
 // One task at a time. Next is the main button, so a stray press never marks one done.

@@ -53,6 +53,21 @@ export const tileToday = state('–')
 export const tileTomorrow = state('–')
 export const tilePeople = state('–')
 export const tileTasks = state('–')
+// The other dashboard styles: a count for each item, by its number in ACTIONS.dash, and a preview of the
+// highlighted one. `tones` lights the highlighted name and dims the rest.
+export const counts = ['0', '–', '–', '', '–', '–', ''].map(c => state(c))
+export const strips = ['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×'].map(c => state(c))
+export const tones = [0, 1, 2, 3, 4, 5, 6].map(() => state(0x2ea646))
+export const dashTime = state('')           // "7:46", for the big clock
+export const dashDate = state('')           // the rest of the top line
+/** The roomy preview. Two texts use the four parts; anything else is a heading and up to five lines. */
+export const pvHead = state('')
+export const pvBody = state('')
+export const pvWho = [state(''), state('')]
+export const pvText = [state(''), state('')]
+/** The small preview: one bright line and one dim one. */
+export const pvLine1 = state('')
+export const pvLine2 = state('')
 // The orb beside the words while the mic is open or Claude is thinking. orbOn and textOn swap the
 // middle of the screen between "orb and a few words" and "the full text".
 export const orbOn = state(0)
@@ -123,6 +138,9 @@ function paint(): void {
       ring.set(!builtInFocus.get() && name === here && i === selected ? GREEN : BLACK)
     })
   }
+  if (here !== 'dash') return
+  tones.forEach((tone, i) => put(tone, builtInFocus.get() || i === selected ? GREEN : 0x2ea646))
+  showPreview()
 }
 
 /** Call after any change of screen: the highlight starts on the first (main) button. */
@@ -140,7 +158,10 @@ export function moveHighlight(step: 1 | -1): void {
   if (onCard()) holdCard()
   awake()
   const n = COUNT[route()]
-  selected = (selected + step + n) % n
+  if (route() === 'dash') {                        // the crown follows the order on screen
+    const order = DASH_STYLES[dashStyle].order
+    selected = order[(order.indexOf(selected) + step + n) % n]
+  } else selected = (selected + step + n) % n
   paint()
 }
 
@@ -202,6 +223,109 @@ function openDash(): void {
   showDash()
   nav.push('dash')
   enter(3)
+}
+
+// ---- Dashboard styles ------------------------------------------------------------
+
+const LIST_ORDER = [3, 0, 1, 2, 4, 5, 6]          // Claude, Texts, Today, Tomorrow, People, Tasks, Close
+export const DASH_STYLES = [
+  { name: 'Side list', order: LIST_ORDER },
+  { name: 'Big clock', order: LIST_ORDER },
+  { name: 'HUD frame', order: LIST_ORDER },
+  { name: 'Claude first', order: LIST_ORDER },
+  { name: 'Classic', order: [0, 1, 2, 3, 4, 5, 6] },
+]
+let dashStyle = 0
+export const dashStyleLabels = DASH_STYLES.map(s => state(s.name))
+export function dashStyleNow(): number { return dashStyle }
+
+function paintStyles(): void {
+  DASH_STYLES.forEach((s, i) => put(dashStyleLabels[i], i === dashStyle ? `✓  ${s.name}` : s.name))
+}
+paintStyles()
+
+export async function loadDashStyle(): Promise<void> {
+  const saved = await storage.get('dashStyle')
+  const at = DASH_STYLES.findIndex(s => s.name === saved)
+  if (at >= 0) dashStyle = at
+  paintStyles()
+}
+
+/** Picks a style, and puts it up on the glasses to look at when nothing else is going on there. */
+export function setDashStyle(i: number): void {
+  dashStyle = i
+  paintStyles()
+  void storage.set('dashStyle', DASH_STYLES[i].name).catch(() => undefined)
+  if (route() === 'dash') collapse()
+  if (route() === 'home' && !tripName()) openDash()
+}
+
+let lastAnswer = ''               // what Claude last said, shown on the dashboard for ten minutes
+let lastAnswerAt = 0
+const ANSWER_KEPT_MS = 10 * 60000
+
+function clockOf(ms: number): string {
+  const d = new Date(ms)
+  return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`
+}
+
+/** Fills the previews for the highlighted item. Turning the crown only looks: nothing opens. */
+function showPreview(): void {
+  let head = ''
+  let lines: string[] = []           // for the list face, already cut to fit one line each
+  let body: string | undefined       // running text instead of lines
+  let small: [string, string] | undefined
+  let two: Message[] = []
+  const flat = (t: string): string => t.replace(/\s+/g, ' ').trim()
+  const events = (day: 'today' | 'tomorrow', none: string): void => {
+    const all = eventsOn(day)
+    head = `${day === 'today' ? 'Today' : 'Tomorrow'}${all?.length ? `  ·  ${all.length}` : ''}`
+    if (!all) lines = ['Allow the calendar', 'in the phone app']
+    else if (all.length === 0) lines = [none]
+    else lines = all
+  }
+  switch (selected) {
+    case 0:
+      if (messages.length === 0) { head = 'Texts'; lines = ['No texts waiting'] }
+      else if (messages.length === 1) { head = `${clip(messages[0].who, 18)}  ·  ${clockOf(messages[0].when)}`; body = flat(messages[0].text) }
+      else two = messages.slice(0, 2)
+      if (messages.length > 0) small = [`${clip(messages[0].who, 14)}: ${flat(messages[0].text)}`, messages[1] ? `${clip(messages[1].who, 14)}: ${flat(messages[1].text)}` : clockOf(messages[0].when)]
+      break
+    case 1: events('today', 'Nothing left today'); break
+    case 2: events('tomorrow', 'Nothing tomorrow'); break
+    case 3: {
+      // What needs attention stays in sight here, since this is where the dashboard opens.
+      const [first, second] = dashText.get().split('\n')
+      const fresh = lastAnswer && Date.now() - lastAnswerAt < ANSWER_KEPT_MS
+      head = fresh ? 'Claude said' : 'Claude'
+      body = fresh ? `${clip(lastAnswer, 72)}\n${clip(first, 27)}` : `Press and talk\n\n${clip(first, 27)}${second ? `\n${clip(second, 27)}` : ''}`
+      small = [fresh ? lastAnswer : 'Press and talk', first]
+      break
+    }
+    case 4:
+      head = 'People'
+      lines = info.people.list.length ? info.people.list.map(p => p.name) : ['Star people in Contacts']
+      break
+    case 5: {
+      head = 'Tasks'
+      const tasks = info.today.tasks
+      lines = tasks.length ? tasks.map(t => t.urgent ? `! ${t.title}` : t.title) : ['Nothing open']
+      if (tasks.length) small = [tasks[0].title, tasks[0].label || (tasks[1] ? `then ${tasks[1].title}` : '')]
+      break
+    }
+    default: head = 'Close'; lines = ['Back to the clock']
+  }
+  const left = lines.length - 5
+  const shown = left > 0 ? [...lines.slice(0, 4), `and ${lines.length - 4} more`] : lines
+  put(pvHead, two.length ? '' : head)
+  put(pvBody, two.length ? '' : body ?? shown.map(l => clip(flat(l), 27)).join('\n'))
+  for (const i of [0, 1]) {
+    put(pvWho[i], two[i] ? `${clip(two[i].who, 18)}  ·  ${clockOf(two[i].when)}` : '')
+    put(pvText[i], two[i] ? flat(two[i].text) : '')
+  }
+  const more = lines.length - 2
+  put(pvLine1, small ? small[0] : flat(lines[0] ?? ''))
+  put(pvLine2, small ? small[1] : lines[1] ? `${clip(flat(lines[1]), 30)}${more > 0 ? `  (+${more} more)` : ''}` : '')
 }
 
 function openTexts(): void {
@@ -344,6 +468,12 @@ function showDash(): void {
     : info.full && !info.calendar.allowed ? 'Calendar: allow it in the phone app' : ''
   put(dashText, second ? `${first}\n${second}` : first)
   put(dashTitle, topParts().join('  ·  ') || 'Dashboard')
+  put(dashTime, clock.get().split(' ')[0])
+  put(dashDate, (topOn.time ? topParts().slice(1) : topParts()).join(' · '))
+  const n = [String(messages.length), today ? String(today.length) : '–', tomorrow ? String(tomorrow.length) : '–', '', tilePeople.get(), tileTasks.get(), '']
+  n.forEach((c, i) => put(counts[i], c))
+  ;['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×'].forEach((name, i) => put(strips[i], n[i] && n[i] !== '–' ? `${name} ${n[i]}` : name))
+  if (route() === 'dash') showPreview()
 }
 
 // ---- Tasks: one at a time, Next / New / Complete / Back ----------------------------
@@ -2456,6 +2586,7 @@ async function submitAsk(question: string): Promise<void> {
     }
   }
   thinking = false
+  if (title === 'Claude' && !drafted) { lastAnswer = text.replace(/\s+/g, ' ').trim(); lastAnswerAt = Date.now() }
   showAnswer(title, text)
   awake()
   // "Text my wife..." comes back as a draft: put it up with Send and Cancel. Cancel returns here.

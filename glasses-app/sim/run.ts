@@ -80,6 +80,17 @@ const tests: Array<[string, () => Promise<void>]> = [
     phone.today = []; phone.tomorrow = ['1', '2', '3', '4', '5'].map(n => `${n}:00 PM  Event ${n}`); await m.refresh(); assert.equal(m.tileToday.get(), '–'); assert.match(m.dashText.get(), /Tomorrow: 1:00 PM/)
     m.run('dash', 1); assert.equal(m.calText.get(), 'Nothing left on your calendar today.'); m.press(); m.run('dash', 2); assert.match(m.calText.get(), /Event 3\nand 2 more$/); phone.today = ['3:00 PM  Dentist']
   }],
+  ['dashboard styles: the crown follows the screen and previews each item', async () => {
+    assert.equal(m.dashStyleNow(), 0, 'the side list to begin with'); m.collapse(); phone.today = ['3:00 PM  Dentist', '5:30 PM  Parts', '6:00 PM  Gym', '7:00 PM  Dinner', '8:00 PM  Call', '9:00 PM  Bed']
+    const msg = (key: string, who: string, text: string) => ({ key, who, app: 'Messages', text, when: new Date(2026, 11, 30, 19, 41).getTime(), gone: false }); m.press(); phone.messages = [msg('p1', 'Sam', 'Dinner at 6?'), msg('p2', 'Mom', 'Call me')]; await m.refresh()
+    assert.equal(at(), 'dash'); assert.equal(m.pvHead.get(), 'Claude'); assert.match(m.pvBody.get(), /^Press and talk\n\nText from Sam/); m.moveHighlight(1)
+    assert.equal(m.pvWho[0].get(), 'Sam  ·  7:41 PM'); assert.equal(m.pvText[1].get(), 'Call me'); assert.equal(m.pvBody.get(), ''); assert.equal(m.pvLine1.get(), 'Sam: Dinner at 6?'); assert.equal(m.tones[0].get(), m.GREEN); assert.notEqual(m.tones[3].get(), m.GREEN)
+    m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Today  ·  6'); assert.match(m.pvBody.get(), /^3:00 PM Dentist\n.*\n.*\n.*\nand 2 more$/); assert.equal(m.pvWho[0].get(), ''); assert.equal(m.pvLine2.get(), '5:30 PM Parts  (+4 more)'); assert.equal(m.counts[1].get(), '6')
+    m.moveHighlight(1); m.moveHighlight(1); assert.equal(m.pvBody.get(), 'Sam'); m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Tasks'); assert.match(m.pvBody.get(), /^! Gate code 4411\nPay rent/); m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Close'); m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Claude'); m.moveHighlight(-1); m.press(); assert.equal(at(), 'home', 'Close closes')
+    phone.messages = []; await m.refresh()
+    for (let i = 0; i < 5; i++) { m.setDashStyle(i); assert.equal(at(), 'dash'); assert.equal(store.get('dashStyle'), m.DASH_STYLES[i].name); assert.equal(m.rings.dash[3].get(), m.GREEN); const seen = new Set<number>(); for (let k = 0; k < 7; k++) { seen.add(m.rings.dash.findIndex(r => r.get() === m.GREEN)); m.moveHighlight(1) } assert.equal(seen.size, 7) }
+    m.moveHighlight(1); assert.equal(m.rings.dash[4].get(), m.GREEN, 'the classic order is left to right'); await m.loadDashStyle(); assert.equal(m.dashStyleNow(), 4); m.setDashStyle(0); m.collapse(); phone.today = ['3:00 PM  Dentist']; await m.refresh()
+  }],
   ['an urgent task stays up when a text takes the first line', async () => {
     m.collapse(); m.press(); phone.messages = [{ key: 'z', who: 'Ann', app: 'Messages', text: 'hi', when: 1, gone: false }]; await m.refresh(); assert.equal(m.dashText.get(), 'Text from Ann\nUrgent: Gate code 4411'); phone.messages = []; await m.refresh()
   }],

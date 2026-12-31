@@ -1,7 +1,7 @@
 import { Button, clipboard, Column, Dimension, Row, Scroll, Slider, Space, Text, Toast, UIScene, type UI } from 'rapp'
 import { setKey } from './link'
 import { keysSeen } from './crown'
-import { TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
+import { dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
 import { updateWeather } from './weather'
 import { mapLabel, toggleMap, tripStatus } from './trip'
 
@@ -10,6 +10,10 @@ const FULL = Dimension.percent(1.0)
 function Toggle(item: TopItem): UI {
   return Button({ label: topLabels[item] }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 })
     .onClick(() => { void toggleTop(item) })
+}
+
+function Style(i: number): UI {
+  return Button({ label: dashStyleLabels[i] }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 }).onClick(() => setDashStyle(i))
 }
 
 function Action(label: string, kind: 'primary' | 'secondary', run: () => void): UI {
@@ -58,6 +62,20 @@ export class PhoneScene extends UIScene {
         Text({ str: inboxTitle }).style({ width: FULL, fontSize: 16 }),
         Space(4),
         Text({ str: inboxText }).style({ width: FULL, fontSize: 18 }),
+        Space(20),
+        Text({ str: 'Dashboard style' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Style(0),
+        Space(8),
+        Style(1),
+        Space(8),
+        Style(2),
+        Space(8),
+        Style(3),
+        Space(8),
+        Style(4),
+        Space(4),
+        Text({ str: 'Tap one and it comes up on the glasses. Turn the crown there to see the previews.' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'Directions' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
         Space(6),

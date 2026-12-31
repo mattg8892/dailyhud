@@ -1,7 +1,7 @@
 import { appContext } from 'rapp'
 import { waitChange } from './link'
 import { GlassesScene } from './GlassesScene'
-import { loadCrownMode, loadMic, loadOrb, startOrb, loadBell, loadScroll, loadTextSize, loadTop, nav, refresh, refreshAfterChange, setTemperature, tick, weatherStatus } from './model'
+import { loadCrownMode, loadDashStyle, loadMic, loadOrb, startOrb, loadBell, loadScroll, loadTextSize, loadTop, nav, refresh, refreshAfterChange, setTemperature, tick, weatherStatus } from './model'
 import { watchWeather } from './weather'
 import { loadMap } from './trip'
 import { PhoneScene } from './PhoneScene'
@@ -14,6 +14,7 @@ export async function main(argv: string[]): Promise<void> {
   try { await loadMic() } catch { /* first run: the glasses mic */ }
   try { await loadOrb() } catch { /* first run: orb moves */ }
   startOrb()
+  try { await loadDashStyle() } catch { /* first run: the side list */ }
   try { await loadMap() } catch { /* first run: the smooth map */ }
   try { await loadBell() } catch { /* first run: bell on */ }
   // Each screen starts on its own, so a missing display does not block the other.

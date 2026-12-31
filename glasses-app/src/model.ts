@@ -251,7 +251,11 @@ function awake(): void {
   idle = setTimeout(() => {
     // Never shrink mid-sentence, mid-send, or while the phone is ringing.
     if (listening || sending || thinking || transcribing || route() === 'call') awake()
-    else collapse()
+    else {
+      const waiting = route() === 'offer'
+      collapse()
+      if (waiting) flash('No answer, so nothing was done.', 5000)
+    }
   }, route() === 'answer' ? IDLE_ANSWER_MS : route() === 'dictate' || route() === 'offer' ? IDLE_DICTATED_MS : route() === 'confirm' && tripName() ? 8000 : IDLE_MS)
 }
 
@@ -855,7 +859,8 @@ function offerDraft(draft: Draft): void {
     const where = draft.calendar ? ` (${clip(draft.calendar, 20)})` : ''
     askOffer(draft.both ? `Add to calendar${where} and tasks?` : `Add to calendar${where}?`, draft.text, 'Confirm', async () => {
       await eventAdd(draft)
-      tell(draft.both ? 'On your calendar and tasks' : 'On your calendar')
+      const on = draft.calendar ? `your ${clip(draft.calendar, 20)} calendar` : 'your calendar'
+      tell(draft.both ? `On ${on} and tasks` : `On ${on}`)
       collapse()
       void refresh()
     }, again)
@@ -1958,6 +1963,8 @@ export const spoken = {
   },
   /** Someone is speaking: do not shrink the screen under them. */
   stay(): void { if (route() !== 'home' && !onCard()) awake() },
+  /** This yes is the last word: do it, then end the conversation. */
+  lastThing(): void { offerGoesOn = false },
   /** "That is all." */
   done(): void { stopFollow(); collapse() },
   /** "Hey Claude" and nothing more: the listening screen. */

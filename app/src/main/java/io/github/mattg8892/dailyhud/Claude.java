@@ -191,6 +191,13 @@ final class Claude {
                 } else break;
                 reply = send(api, system, messages, tools);
             }
+            // Saying it is not doing it: if Claude claims to have added or sent something without a tool, nothing would
+            // reach the glasses to confirm. It is told so, once.
+            if (!"tool_use".equals(reply.optString("stop_reason")) && CLAIMS.matcher(textOf(reply)).find() && !textOf(reply).endsWith("?")) {
+                messages.put(new JSONObject().put("role", "assistant").put("content", textOf(reply)));
+                messages.put(new JSONObject().put("role", "user").put("content", "(From the app, not the user: no tool was called, so nothing was shown to them and nothing happened. If they asked for something to be done, call the tool for it now. Otherwise answer them again without saying it was done.)"));
+                reply = send(api, system, messages, tools);
+            }
             if ("tool_use".equals(reply.optString("stop_reason"))) {
                 List<JSONObject> calls = new ArrayList<>();
                 JSONArray content = reply.optJSONArray("content");
@@ -309,6 +316,8 @@ final class Claude {
         }
     }
 
+    private static final Pattern CLAIMS = Pattern.compile("(?i)^\\s*\\[|\\b(?:i've|i have|i just|i'll|i will)\\s+(?:now\\s+|also\\s+|go ahead and\\s+)?(?:add|added|put|schedule|scheduled|create|created|send|sent|text|texted|save|saved|mark|marked|book|booked)\\b"
+            + "|^(?:add to your|draft to|reply to|mark complete|change task)\\b[^?]*:");
     private static final String WHEN_AGAIN = "I did not catch the day or time. Say it again with the date.";
     private static final String PAST = "That time has already passed. Say it again with the date.";
     private static final String WHICH_TASK = "I could not tell which task you meant. Say its name again.";
@@ -359,6 +368,7 @@ final class Claude {
                         : "For driving directions call navigate. If they say home or work, or anything else only they would know the address of, ask for the address."
                         + (trip.isEmpty() ? " No directions are running." : " Directions are running now, to " + trip + ". To end them call end_navigation."),
                 "Texts, replies, calls, events and every change to a task are only offered to them: they confirm each with a press, so never say it has been sent, added, changed or done.",
+                "To offer anything, call its tool every time, even right after a similar one. Notes in [brackets] in your earlier turns are the app's record of what a tool showed them; never write one yourself.",
                 "When they ask to text or reply to someone and have not said what to say, ask only: What do you want to say? When you need anything else from them, ask one short question.",
                 web ? "You can search the web with web_search. Use it when the answer depends on current or specific facts you are not sure of (news, scores, prices, hours, weather elsewhere); do not search for things you already know. Give the answer only: no links, no source names unless they ask."
                         : "You cannot search the web; say so if asked.",

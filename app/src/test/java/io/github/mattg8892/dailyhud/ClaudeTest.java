@@ -266,4 +266,21 @@ public class ClaudeTest {
         assertTrue(Geo.rough(40, -90, 0, 3 * hour).endsWith("as of about 3 hours ago"));
         assertEquals("", Geo.rough(Double.NaN, -90, 0, 1));
     }
+
+    @Test public void sayingItIsNotDoingIt() throws Exception {
+        JSONObject event = new JSONObject().put("title", "Dentist").put("start", "2027-01-02T15:00");
+        for (String claim : new String[] {"I've added Dentist to your calendar for Saturday at 3.", "[Shown to them to confirm, using a tool: Add to your calendar: Dentist]", "Add to your calendar: Dentist Sat Jan 2, 3:00 PM", "I'll put that on your calendar."}) {
+            Fake f = new Fake().say(200, text(claim)).say(200, use("add_event", event));
+            JSONObject body = q("dentist Saturday at 3").put("canEvent", true).put("localNow", "2026-12-31T15:00");
+            assertEquals(claim, "event", Claude.ask(f, body, tasks()).getJSONObject("action").getString("kind"));
+            assertEquals(2, f.sent.size());
+        }
+        for (String fine : new String[] {"Sunny and 31.", "Sam added you to the list.", "You have the dentist at 3.", "What time on Saturday?", "I'll add it. What time?"}) {
+            Fake f = new Fake().say(200, text(fine));
+            assertEquals(fine, Claude.ask(f, q("hm"), tasks()).getString("answer"));
+        }
+        // Told once only: a second claim is just an answer, with nothing done.
+        Fake f = new Fake().say(200, text("I've added it.")).say(200, text("I've added it."));
+        assertFalse(Claude.ask(f, q("x"), tasks()).has("action"));
+    }
 }

@@ -96,6 +96,7 @@ final class Ask {
                 ok = out.optBoolean("ok");
                 text = ok ? out.optString("answer", "") : out.optString("error", "No answer");
                 JSONObject act = ok ? out.optJSONObject("action") : null;
+                if (act != null && "event".equals(act.optString("kind"))) CalendarAdd.note(app, act.optString("say").replace('\n', ' ') + ": shown on the glasses, waiting for a yes.");
                 if (act != null) {
                     // Claude only names a person or a task. The match to the real thing happens
                     // here, and nothing is sent, called or changed until a press on the glasses.
@@ -167,7 +168,8 @@ final class Ask {
         draft = drafted;
         lastAt = System.currentTimeMillis();
         if (ok) {
-            turns.add(new String[] {q, text});
+            // What was only offered is noted as such, so Claude does not take it for something it can just say.
+            turns.add(new String[] {q, drafted == null ? text : "[Shown to them to confirm, using a tool: " + text + "]"});
             while (turns.size() > KEEP_TURNS) turns.remove(0);
         }
     }

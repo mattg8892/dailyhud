@@ -351,6 +351,20 @@ const tests: Array<[string, () => Promise<void>]> = [
     const n = asks().length; await talk('That is all.'); assert.equal(at(), 'home'); await talk('so what do you want for lunch'); assert.equal(asks().length, n, 'nothing more goes to Claude'); assert.equal(at(), 'home')
     for (const t of ["That's all", 'okay that is all thank you', "no that's it", 'nothing else', "I'm done", 'thanks that will be all', 'Thank you.', 'thanks', 'perfect, thank you so much', 'thank you Claude', 'got it thanks', 'that will do', "we're good", 'all set', 'goodbye', 'Good night', 'talk to you later', 'no more questions', 'I appreciate it', 'no thanks']) assert.ok(voice.isAll(t), t); for (const t of ['is that all you know', 'that is all wrong', 'all of it', 'I am done at five', 'okay', 'cool', 'got it', 'thank you for telling him', 'thanks to the snow', 'tell Sam thank you', 'good', 'no']) assert.ok(!voice.isAll(t), t)
   }],
+  ['voice: every natural yes puts it on the calendar, and nothing is dropped quietly', async () => {
+    const offer = async () => { m.collapse(); phone.log.length = 0; phone.ask = { state: 'done', answer: 'Add', draft: { kind: 'event', id: '', name: 'Dentist', text: 'Dentist\nSat Jan 2, 3:00 PM', start: '2027-01-02T15:00', minutes: 60, both: false, urgent: false, calendar: 'appointments' } }; voice.heard('Hey Claude dentist Saturday at 3', { at: Date.now() }); await until('offer', () => at() === 'offer'); await wait(720) }
+    const added = () => phone.log.some(q => q.op === 'eventAdd' && q.title === 'Dentist')
+    for (const [t, ends] of [['yes', 0], ['yes add it', 0], ['Yeah, add it to my calendar.', 0], ['okay add it', 0], ['perfect', 0], ['looks good', 0], ["yes that's right", 0], ['put it on there', 0], ['yes please', 0], ['go ahead', 0], ['yes thank you', 1], ["yes, that's all", 1], ['perfect, thank you', 1]] as const) {
+      await offer(); voice.heard(t, { at: Date.now() }); await until(`added after "${t}"`, added, 3000)
+      if (ends) { await until('home', () => at() === 'home'); assert.equal(m.hint.get(), 'On your appointments calendar') } else await until('goes on', () => m.ansText.get() === 'On your appointments calendar. Anything else?')
+    }
+    for (const t of ['thank you', 'that is all']) { await offer(); voice.heard(t, { at: Date.now() }); await wait(100); assert.equal(at(), 'offer', 'still waiting'); assert.match(m.hint.get(), /Not done yet/); assert.ok(!added()) }
+    voice.heard('no', { at: Date.now() }); await wait(50); assert.equal(m.ansText.get(), 'Cancelled. Anything else?'); assert.ok(!added())
+    // A text to someone takes a clear yes.
+    phone.ask = { state: 'done', answer: 'Draft', draft: { kind: 'text', id: '7', name: 'Sam', text: 'Hi' } }; voice.heard('Hey Claude text Sam hi', { at: Date.now() }); await until('offer', () => at() === 'offer'); await wait(720)
+    for (const t of ['perfect', 'okay', 'okay thank you']) { voice.heard(t, { at: Date.now() }); await wait(60); assert.ok(!phone.log.some(q => q.op === 'text'), t) }
+    voice.heard('yes send it', { at: Date.now() }); await until('sent', () => phone.log.some(q => q.op === 'text')); m.collapse()
+  }],
   ['voice: dictating takes the mic over cleanly, however quickly', async () => {
     for (const gap of [0, 5, 40, 320]) {
       await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); m.press(); await wait(gap); m.press(); await until('ready', () => /Speak now/.test(m.dictText.get())); assert.equal(mic.open, 1); await wait(500); assert.equal(mic.open, 1, `the mic stays open after ${gap} ms`); m.collapse()

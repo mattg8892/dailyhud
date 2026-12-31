@@ -35,7 +35,7 @@ final class Setup {
     String signature() {
         return MainActivity.hasAccess(a) + "," + ReplyListenerService.connected + "," + linkLine() + "," + ClaudeKey.isSet(a) + ","
                 + Transcriber.allowed(a) + People.canRead(a) + People.canText(a) + People.canCall(a)
-                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + MapsWatch.on(a) + Nav.raw() + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine + TomTomKey.isSet(a) + Trip.to();
+                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + MapsWatch.on(a) + Nav.raw() + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine + TomTomKey.isSet(a) + Trip.to() + CalendarAdd.last(a);
     }
 
     void draw(LinearLayout list) {
@@ -100,7 +100,8 @@ final class Setup {
         else if (!adding) add(c, "Allow adding events", true, () -> ask(Manifest.permission.WRITE_CALENDAR));
         else {
             CalendarAdd.Cal cal = CalendarAdd.chosen(a);
-            note(c, cal == null ? "No calendar on this phone can take new events." : "New events go to: " + cal.name + ". Each gets a reminder an hour before.");
+            note(c, cal == null ? "No calendar on this phone can take new events." : "New events go to: " + cal.name + (cal.account.isEmpty() || cal.account.equals(cal.name) ? "" : " (" + cal.account + ")") + ". Each gets a reminder an hour before.");
+            if (!CalendarAdd.last(a).isEmpty()) note(c, "Last event asked for:\n" + CalendarAdd.last(a));
             if (CalendarAdd.calendars(a).size() > 1) add(c, "Choose a calendar", !CalendarAdd.picked(a), this::pickCalendar);
         }
 

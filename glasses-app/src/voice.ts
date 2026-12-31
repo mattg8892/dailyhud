@@ -6,7 +6,7 @@
 // Whatever is heard is turned into words on the phone itself. Only what follows "Hey Claude" (or an answer
 // to Claude's own question) goes on to Claude; everything else is dropped on the spot.
 import { state, storage } from 'rapp'
-import { flash, micBusy, run, screen, screenSince, setHands, spoken, type Route } from './model'
+import { confirmTitle, confirmYes, flash, micBusy, run, screen, screenSince, setHands, spoken, type Route } from './model'
 import { openEar, QUIET_MS, wordsIn, type Speech } from './recorder'
 
 export const voiceLabel = state('Voice control: off')
@@ -112,7 +112,25 @@ export function afterWake(text: string): string | undefined {
 }
 
 type Act = () => void
-const YES = /^(yes|yeah|yep|yup|sure|confirm|correct|do it|go ahead|ok|okay|thats right|sounds good|lets go)$/
+// Saying yes, the ways people do. Sending a text or making a call takes a clear one; for things that stay on
+// your own phone, "perfect" or "looks good" will do as well.
+const SURE = '(?:yes|yeah|yep|yup|sure|absolutely|definitely|of course|correct|confirm|confirmed|confirm it|do it|do that|go ahead|go for it|please do|lets do it|lets go|(?:that is|thats|that looks|that sounds|it is|its) (?:correct|right|good|great|perfect|it))'
+const DOING = '(?:(?:please |go ahead and )?(?:add|save|put|mark|change|create|schedule|book|make|send|text|call) (?:it|that|this|them|him|her)(?: (?:to|on|in) (?:my |the )?(?:calendar|list|tasks?|task list|schedule|there)| there| down| up)?)'
+const YES = new RegExp(`^(?:(?:ok|okay|yes|yeah|yep|yup|sure|please|and) )*(?:${SURE}|${DOING})(?: (?:please|now|for me))*$`)
+const FINE = /^(?:(?:ok|okay|yes|yeah|oh|that|it|thats|this) )*(?:ok|okay|perfect|great|good|looks (?:good|great|right|perfect)|sounds (?:good|great|right|perfect)|works|works for me|awesome|excellent|wonderful)$/
+
+/** Whether this is a yes to what is waiting on screen, and whether it also ends the conversation ("yes, thank you"). */
+export function yesTo(text: string): { yes: boolean; last: boolean } {
+  const clear = confirmYes.get() === 'Send' || /^Call /.test(confirmTitle.get())
+  const agrees = (t: string): boolean => YES.test(t) || SEND.test(t) || (!clear && FINE.test(t))
+  const t = tidy(text)
+  if (agrees(t)) return { yes: true, last: false }
+  const words = t.split(' ')
+  for (let k = 1; k < words.length; k++) {
+    if (agrees(words.slice(0, k).join(' ')) && isAll(words.slice(k).join(' '))) return { yes: true, last: true }
+  }
+  return { yes: false, last: false }
+}
 const SEND = /^((yes|yeah|ok|okay) )?send( it| that| the text| message)?$/
 const NO = /^(no|nope|cancel|stop|dont|dont send( it)?|never ?mind|forget it)$/
 const AGAIN = /^(retry|redo|again|try again|start over|redo it|say it again)$/
@@ -240,12 +258,24 @@ function reply(text: string, here: Route, asked: boolean): Act | undefined {
   return () => spoken.ask(text.trim())
 }
 
+/** Something is waiting for a yes: takes one, and never lets "thank you" throw it away unanswered. */
+function waiting(text: string, here: Route): boolean {
+  if (here !== 'offer' && here !== 'confirm') return false
+  const { yes, last } = yesTo(text)
+  if (yes) { obey(() => { if (last) spoken.lastThing(); run(here, 0) }); return true }
+  if (!isAll(text)) return false
+  spoken.stay()
+  flash('Not done yet. Say "yes" or "cancel".', 5000)
+  return true
+}
+
 /** The words of a finished stretch of speech. */
 export function heard(text: string, s: { at: number }, here: Route = screen()): void {
   const rest = afterWake(text)
   if (rest === undefined) {
     // Without "Hey Claude": only a button of a screen that was already up when the words began.
     if (here === 'home' || s.at < screenSince()) return
+    if (waiting(text, here)) return
     if (isAll(text)) { obey(() => spoken.done()); return }
     const talk = spoken.talk()
     const act = talk.on ? reply(text, here, talk.asked) : command(text, here)
@@ -253,6 +283,7 @@ export function heard(text: string, s: { at: number }, here: Route = screen()): 
     return
   }
   voiceStatus.set(`Voice control: listening. Last heard "${wakeName()}${rest ? ` ${rest}` : ''}".`)
+  if (s.at >= screenSince() && waiting(rest, here)) return
   if (isAll(rest)) { obey(() => spoken.done()); return }
   if (!rest) { obey(() => spoken.listen()); return }
   const talk = spoken.talk()

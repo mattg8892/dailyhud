@@ -72,8 +72,37 @@ final class CalendarAdd {
 
     static void pick(Context c, Cal k) { prefs(c).edit().putString("name", k.name).putString("account", k.account).apply(); }
 
-    /** Adds it. Returns null when it is on the calendar (also when the very same event already was), or a reason. */
+    /** What became of the last event asked for, for Setup: so one that does not show up can be traced. */
+    static void note(Context c, String line) {
+        prefs(c).edit().putString("last", java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US)) + "  " + line).apply();
+    }
+
+    static String last(Context c) { return prefs(c).getString("last", ""); }
+
+    /** Adds it, and notes how that went. Returns null when it is on the calendar, or a reason. */
     static String add(Context c, String title, String when, int minutes) {
+        String failed = put(c, title, when, minutes);
+        Cal cal = chosen(c);
+        String start = When.tidy(when);
+        note(c, title + (start == null ? "" : ", " + When.say(start, minutes)) + ": " + (failed != null ? "not added. " + failed : "added to " + (cal == null ? "your calendar" : cal.name + (cal.account.isEmpty() || cal.account.equals(cal.name) ? "" : " (" + cal.account + ")")) + "."));
+        return failed;
+    }
+
+    /** Asks Android to send it on to Google (or whoever keeps the calendar) now instead of whenever. */
+    private static void sync(Context c, Cal cal) {
+        try (Cursor q = c.getContentResolver().query(Calendars.CONTENT_URI, new String[] {Calendars.ACCOUNT_TYPE}, Calendars._ID + " = ?", new String[] {String.valueOf(cal.id)}, null)) {
+            if (q == null || !q.moveToFirst() || q.getString(0) == null || cal.account.isEmpty()) return;
+            android.os.Bundle now = new android.os.Bundle();
+            now.putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true);
+            now.putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true);
+            ContentResolver.requestSync(new android.accounts.Account(cal.account, q.getString(0)), android.provider.CalendarContract.AUTHORITY, now);
+        } catch (RuntimeException ignored) {
+            // It goes with the next ordinary sync.
+        }
+    }
+
+    /** Returns null when it is on the calendar (also when the very same event already was), or a reason. */
+    private static String put(Context c, String title, String when, int minutes) {
         String t = title == null ? "" : title.replaceAll("\\s+", " ").trim();
         String start = When.tidy(when);
         if (t.isEmpty()) return "The event has no name";
@@ -109,6 +138,10 @@ final class CalendarAdd {
             v.put(Events.EVENT_TIMEZONE, allDay ? "UTC" : ZoneId.systemDefault().getId());
             Uri made = r.insert(Events.CONTENT_URI, v);
             if (made == null) return "The calendar did not take it";
+            // Looked up again: only what is really there counts as added.
+            try (Cursor q = r.query(made, new String[] {Events._ID}, null, null, null)) {
+                if (q == null || !q.moveToFirst()) return "The calendar did not keep it";
+            }
             if (!allDay) {
                 try {
                     ContentValues remind = new ContentValues();
@@ -123,6 +156,7 @@ final class CalendarAdd {
         } catch (RuntimeException e) {
             return "The calendar did not take it";
         }
+        sync(c, cal);
         PhoneInfo.forgetEvents();
         Bridge.changed();
         return null;

@@ -229,4 +229,41 @@ public class ClaudeTest {
         assertEquals("stop", Claude.ask(f, q("stop navigating").put("trip", "Menards"), tasks()).getJSONObject("action").getString("kind"));
         assertTrue(f.sent.get(0).getString("system").contains("running now, to Menards"));
     }
+
+    @Test public void theRoughLocationGoesOutOnlyWhenClaudeAsksForIt() throws Exception {
+        String spot = Geo.rough(40.123, -89.987, 1000, 2000);
+        assertEquals("Near latitude 40.1, longitude -90.0 (within about 7 miles)", spot);
+        // A question that does not need it: the tool is there, the place is not.
+        Fake f = new Fake().say(200, text("It is 4."));
+        Claude.ask(f, q("two plus two").put("place", spot), tasks());
+        assertTrue(toolNames(f.sent.get(0)).contains("get_location"));
+        assertFalse(f.sent.get(0).toString().contains("40.1"));
+        // One that does: it is handed over, and the answer comes back.
+        f = new Fake().say(200, use("get_location", new JSONObject())).say(200, text("Sunny and 31."));
+        assertEquals("Sunny and 31.", Claude.ask(f, q("weather today").put("place", spot), tasks()).getString("answer"));
+        assertEquals(2, f.sent.size());
+        JSONObject last = f.sent.get(1).getJSONArray("messages").getJSONObject(2).getJSONArray("content").getJSONObject(0);
+        assertEquals("t1|" + spot, last.getString("tool_use_id") + "|" + last.getString("content"));
+        // It can still go on to propose something.
+        f = new Fake().say(200, use("get_location", new JSONObject())).say(200, use("add_task", new JSONObject().put("title", "Umbrella")));
+        assertEquals("add", Claude.ask(f, q("remind me about an umbrella if it rains").put("place", spot), tasks()).getJSONObject("action").getString("kind"));
+        // Not known: no such tool, and Claude is told to ask.
+        f = new Fake().say(200, text("What town?"));
+        Claude.ask(f, q("weather today").put("place", ""), tasks());
+        assertFalse(toolNames(f.sent.get(0)).contains("get_location"));
+        assertTrue(f.sent.get(0).getString("system").contains("ask what town"));
+        // It never goes round for ever.
+        f = new Fake();
+        for (int i = 0; i < 12; i++) f.say(200, use("get_location", new JSONObject()));
+        assertTrue(Claude.ask(f, q("weather").put("place", spot), tasks()).getBoolean("ok"));
+        assertTrue("" + f.sent.size(), f.sent.size() <= 8);
+    }
+
+    @Test public void anOldOrMissingLocationIsNotUsed() {
+        long hour = 3_600_000L;
+        assertEquals("", Geo.rough(99, 999, 0, hour));
+        assertEquals("", Geo.rough(40, -90, 0, 13 * hour));
+        assertTrue(Geo.rough(40, -90, 0, 3 * hour).endsWith("as of about 3 hours ago"));
+        assertEquals("", Geo.rough(Double.NaN, -90, 0, 1));
+    }
 }

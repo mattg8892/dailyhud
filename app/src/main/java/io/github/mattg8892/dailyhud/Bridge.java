@@ -36,6 +36,7 @@ import java.util.concurrent.Executors;
  *   {"t": key, "op": "eventAdd", "title": "...", "start": "2027-01-02T08:00", "minutes": 60, "both": false}
  *   {"t": key, "op": "call", "action": "answer" | "decline"}
  *   {"t": key, "op": "ask", "q": "..."}          starts a question for Claude
+ *                                                 with "lat", "lon", "placeAt": the rough spot, given to Claude only if it asks
  *   {"t": key, "op": "text", "id": personId, "text": "..."}   a new text to a quick contact
  *   {"t": key, "op": "dial", "id": personId}                  a phone call to a quick contact
  *   {"t": key, "op": "audio", "id": recId, "seq": n, "d": base64}   a piece of a recording from the glasses
@@ -303,7 +304,8 @@ final class Bridge {
             case "heard":
                 return Transcriber.snapshot(in.optString("id", ""));
             case "ask": {
-                String failed = Ask.start(app, in.optString("q", ""), in.optBoolean("fresh", false));
+                String failed = Ask.start(app, in.optString("q", ""), in.optBoolean("fresh", false),
+                        Geo.rough(in.optDouble("lat", 99), in.optDouble("lon", 999), in.optLong("placeAt", 0), System.currentTimeMillis()));
                 if (failed == null) return out.put("ok", true);
                 return out.put("ok", false).put("error", failed);
             }

@@ -15,6 +15,13 @@ final class Geo {
         return new double[] {(lon - lon0) * M_PER_DEG * Math.cos(Math.toRadians(lat0)), (lat - lat0) * M_PER_DEG};
     }
 
+    /** A rough spot in words for Claude, or "" when there is none, or only an old one. Rounded again here, to be sure. */
+    static String rough(double lat, double lon, long at, long now) {
+        double hours = (now - at) / 3_600_000.0;
+        if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180) || hours > 12 || hours < -1) return "";
+        return String.format(java.util.Locale.US, "Near latitude %.1f, longitude %.1f (within about 7 miles)", lat, lon) + (hours >= 1 ? ", as of about " + Math.round(hours) + (Math.round(hours) == 1 ? " hour ago" : " hours ago") : "");
+    }
+
     static double meters(double lat1, double lon1, double lat2, double lon2) {
         double[] p = flat(lat2, lon2, (lat1 + lat2) / 2, lon1);
         return Math.hypot(p[0], (lat2 - lat1) * M_PER_DEG);

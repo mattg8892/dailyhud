@@ -1,5 +1,6 @@
 // Shared state and actions. The glasses and phone screens both read from here.
 import { navigationController, scrollController, speechRecognition, state, storage, Toast, type ScrollController, type State } from 'rapp'
+import { roughPlace } from './weather'
 import { startRecording, type Recording } from './recorder'
 import { alertDone, askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, navStart, type Place, type Draft, type Hub, type Message, type Task } from './link'
 import { distanceText, endTrip, guide, onGuide, places, setSeen, setTrip, tripName } from './trip'
@@ -2693,7 +2694,7 @@ async function submitAsk(question: string): Promise<void> {
   let text = ''
   let drafted: Draft | undefined
   try {
-    await askStart(question, askFresh)
+    await askStart(question, askFresh, await roughPlace())
     askFresh = false
     const began = Date.now()
     for (;;) {

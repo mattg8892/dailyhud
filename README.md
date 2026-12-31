@@ -32,6 +32,7 @@ What leaves the phone:
 | To | When | What |
 |---|---|---|
 | Anthropic | You ask Claude something | Your question and recent back-and-forth, open tasks, calendar through tomorrow, quick contact names, waiting texts |
+| Anthropic | A question depends on where you are and you did not name a place | Your rough location (within about 7 miles) |
 | Anthropic | You dictate, with a key saved | The words, and quick contact names for spelling |
 | Open-Meteo | Every 15 minutes while the glasses app runs, if you allow location | Your location rounded to about 7 miles, for the temperature |
 | TomTom | You search, drop a pin, ask for directions, or leave the route | The place you asked for, where you are, your direction of travel, where you are going |

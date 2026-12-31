@@ -57,3 +57,4 @@ export const audioCapture = {
   },
   stopStream: async () => { if (feeding) { clearInterval(feeding); mic.open-- } feeding = undefined; return {} },
 }
+export const fetch = async () => { throw new Error('not simulated') }

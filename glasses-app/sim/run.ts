@@ -260,6 +260,10 @@ const tests: Array<[string, () => Promise<void>]> = [
     m.press(); m.press(); phone.ask = { state: 'done', answer: 'Change', draft: { kind: 'change', id: 'b', name: 'Milk', text: 'Milk (urgent)', due: '', urgent: true } }
     await speak('make milk urgent'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmTitle.get(), 'Change this task?'); await wait(750); m.press(); await until('home', () => at() === 'home'); assert.ok(phone.log.some(q => q.op === 'taskChange' && q.id === 'b' && q.urgent === true))
   }],
+  ['Claude: the rough spot goes along to the phone app, with its age', async () => {
+    m.collapse(); store.set('weatherPlace', JSON.stringify({ lat: 40.1, lon: -90, at: 1234 })); phone.log.length = 0; m.press(); m.press(); phone.ask = { state: 'done', answer: 'Sunny.' }; await speak('weather'); m.press(); await until('answer', () => m.ansText.get() === 'Sunny.')
+    const a = phone.log.find(q => q.op === 'ask')!; assert.equal(`${a.lat} ${a.lon} ${a.placeAt}`, '40.1 -90 1234'); store.delete('weatherPlace'); m.collapse(); phone.log.length = 0
+  }],
   ['Claude: cancel sends nothing', async () => {
     m.press(); m.press(); phone.ask = { state: 'done', answer: 'Draft', draft: { kind: 'text', id: '7', name: 'Sam', text: 'Hi' } }
     await speak('text Sam hi'); m.press(); await until('offer', () => at() === 'offer'); await wait(750); go(2); assert.equal(at(), 'dash'); assert.ok(!phone.log.some(q => q.op === 'text'))

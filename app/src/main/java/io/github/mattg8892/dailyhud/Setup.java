@@ -75,7 +75,7 @@ final class Setup {
         c = card("4. Claude", key, key ? "Your key is saved, encrypted on this phone."
                 : "Bring your own Anthropic key to ask questions, search the web, and add tasks or send texts by voice. Everything else works without it, but dictated words are not tidied up.");
         note(c, "What is sent: a question goes from this phone straight to Anthropic, along with your open tasks, calendar through tomorrow, quick contact names and waiting texts, so it can answer about them. "
-                + "Dictation goes there to be tidied, with quick contact names for spelling. Phone numbers from your contacts are never sent. Anthropic bills your account for what you use.");
+                + "Dictation goes there to be tidied, with quick contact names for spelling. Phone numbers from your contacts are never sent. If a question depends on where you are and you did not name a place, Claude can ask for your rough location (within about 7 miles). Anthropic bills your account for what you use.");
         if (key) {
             add(c, "Change key", false, this::enterKey);
             add(c, "Remove key", false, () -> Ui.sure(a, "Remove your Claude key?", "Claude stops working on the glasses until you add a key again.", "Remove", () -> { ClaudeKey.remove(a); redraw.run(); }));

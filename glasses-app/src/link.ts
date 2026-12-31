@@ -319,9 +319,9 @@ export async function callAction(action: 'answer' | 'decline'): Promise<void> {
 }
 
 /** Hands a spoken question to the phone app, which asks Claude. The answer is fetched with askState. */
-export async function askStart(question: string, fresh: boolean): Promise<void> {
+export async function askStart(question: string, fresh: boolean, place?: { lat: number; lon: number; at: number }): Promise<void> {
   // fresh: a new conversation, so the phone app forgets the earlier back-and-forth first
-  const reply = await call({ op: 'ask', q: question, fresh })
+  const reply = await call({ op: 'ask', q: question, fresh, ...(place ? { lat: place.lat, lon: place.lon, placeAt: place.at } : {}) })
   if (!reply.ok) {
     throw new LinkError('refused', reply.error === 'Unknown request'
       ? 'Update the DailyHUD phone app to use Ask.' : reply.error ?? 'Could not ask')

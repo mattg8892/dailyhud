@@ -25,7 +25,7 @@ async function where(): Promise<{ place?: Place; note: string }> {
   try {
     const fix = await location.phone.getCurrentPosition({ accuracy: 'approximate', timeoutMs: 15000, maximumAgeMs: 30 * 60 * 1000 })
     const place = { lat: round(fix.latitude), lon: round(fix.longitude) }
-    await storage.set(PLACE, JSON.stringify(place))
+    await storage.set(PLACE, JSON.stringify({ ...place, at: Date.now() }))
     return { place, note: '' }
   } catch (error) {
     const why = reason(error)
@@ -38,6 +38,16 @@ async function where(): Promise<{ place?: Place; note: string }> {
     } catch { /* nothing saved */ }
     return { note: `no location yet (${why}). Allow location for this app in RayNeo AI, then tap Update weather.` }
   }
+}
+
+/** The last rough spot and when it was read, for a question to Claude that turns out to need it. */
+export async function roughPlace(): Promise<{ lat: number; lon: number; at: number } | undefined> {
+  try {
+    const saved = await storage.get(PLACE)
+    const p = typeof saved === 'string' ? JSON.parse(saved) as { lat?: unknown; lon?: unknown; at?: unknown } : undefined
+    if (p && typeof p.lat === 'number' && typeof p.lon === 'number' && typeof p.at === 'number') return { lat: p.lat, lon: p.lon, at: p.at }
+  } catch { /* none */ }
+  return undefined
 }
 
 /** The temperature as "31°F" ('' when it cannot be had), and a line saying how it went. */

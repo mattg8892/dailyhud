@@ -40,7 +40,7 @@ final class Ask {
     }
 
     /** Starts a question. Returns null, or a short reason it could not start. */
-    static synchronized String start(Context context, String question, boolean fresh) {
+    static synchronized String start(Context context, String question, boolean fresh, String place) {
         final String q = question == null ? "" : question.trim();
         if (q.isEmpty()) return "Empty question";
         final Context app = context.getApplicationContext();
@@ -90,6 +90,7 @@ final class Ask {
                         .put("localNow", LocalDateTime.now().withNano(0).toString())
                         .put("now", ZonedDateTime.now().format(
                                 DateTimeFormatter.ofPattern("EEEE MMM d yyyy, h:mm a zzz", Locale.US)));
+                body.put("place", place);
                 if (TomTomKey.isSet(app)) body.put("trip", Trip.to());
                 JSONObject out = Claude.ask(new Anthropic(ClaudeKey.get(app), 45000), body, Tasks.open());
                 ok = out.optBoolean("ok");

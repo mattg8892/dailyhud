@@ -345,6 +345,13 @@ export async function startTranscribe(id: string, parts: number, local = false, 
   if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not start transcribing'))
 }
 
+/** A piece of speech while it is still going on. Answers with the words so far. */
+export async function livePiece(id: string, data: string, how: { end?: boolean; drop?: boolean; expect: string }): Promise<{ text: string; final: boolean }> {
+  const reply = await call({ op: 'live', id, d: data, ...how }, 6000) as Reply & { text?: string; final?: boolean }
+  if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not listen'))
+  return { text: reply.text ?? '', final: reply.final === true }
+}
+
 export async function heardState(id: string): Promise<{ state: string; text: string; detail: string }> {
   const reply = await call({ op: 'heard', id })
   if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not check')

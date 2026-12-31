@@ -42,6 +42,7 @@ import java.util.concurrent.Executors;
  *   {"t": key, "op": "audio", "id": recId, "seq": n, "d": base64}   a piece of a recording from the glasses
  *   {"t": key, "op": "transcribe", "id": recId, "parts": n}          turn the recording into text
  *                                        with "local": true it is done on this phone or not at all (voice control)
+ *   {"t": key, "op": "live", "id": id, "d": base64, "end": false}    words so far, while still speaking (voice control)
  *   {"t": key, "op": "heard", "id": recId}                           working, done (with the text) or error
  *   {"t": key, "op": "askState"}                 working, done (with the answer) or error
  *   {"t": key, "op": "navFind", "q": "...", "lat": n, "lon": n}      places that match, nearest first
@@ -301,6 +302,8 @@ final class Bridge {
                 if (failed == null) return out.put("ok", true);
                 return out.put("ok", false).put("error", failed);
             }
+            case "live":
+                return Live.take(app, in.optString("id", ""), in.optString("d", ""), in.optBoolean("end", false), in.optBoolean("drop", false), in.optString("expect", ""));
             case "heard":
                 return Transcriber.snapshot(in.optString("id", ""));
             case "ask": {

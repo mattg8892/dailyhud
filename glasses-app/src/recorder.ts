@@ -5,7 +5,7 @@
 // is continuous. It is passed to the phone app piece by piece while you talk (over the on-phone
 // link, not Bluetooth) and transcribed there when you finish. Nothing is stored on the glasses.
 import { audioCapture, type AudioSource } from 'rapp'
-import { heardState, sendAudio, startTranscribe } from './link'
+import { heardState, livePiece, sendAudio, startTranscribe } from './link'
 
 const CHANNEL = 'microphone.asr'
 const PIECE_BYTES = 24000            // three quarters of a second per piece sent to the phone
@@ -54,7 +54,7 @@ let closing: Promise<void> = Promise.resolve()
 let closeEar: (() => Promise<void>) | undefined
 
 /** Opens the mic and starts recording. `opened` is called when the first sound arrives. */
-export async function startRecording(opened: () => void, note: (line: string) => void): Promise<Recording> {
+export async function startRecording(opened: () => void, note: (line: string) => void, soFar?: (words: string) => void): Promise<Recording> {
   if (closeEar) await closeEar()
   await closing
   const caps = await audioCapture.capabilities()
@@ -94,8 +94,13 @@ export async function startRecording(opened: () => void, note: (line: string) =>
     })
   }
 
+  // The words as they are said, only to be seen meanwhile: what counts is still worked out from the whole
+  // recording at the end. When the phone cannot do it live, nothing is shown and nothing is lost.
+  const live = soFar ? liveWords('', () => { if (!stopped) soFar(live!.text()) }) : undefined
+
   const push = (bytes: Uint8Array): void => {
     pending.push(bytes)
+    live?.push(bytes)
     pendingBytes += bytes.length
     if (pendingBytes >= PIECE_BYTES) flush()
   }
@@ -149,6 +154,7 @@ export async function startRecording(opened: () => void, note: (line: string) =>
   const stop = async (): Promise<void> => {
     if (stopped) return
     stopped = true
+    live?.drop()
     for (const off of offs) off()
     closing = (async () => { try { await audioCapture.stopStream() } catch { /* already stopped */ } })()
     await closing
@@ -166,10 +172,11 @@ export async function startRecording(opened: () => void, note: (line: string) =>
       note(`recorded ${(Math.max(0, nextOffset) / 16000).toFixed(1)} s in ${frames} frames, ${filledMs.toFixed(0)} ms of breaks filled, ${seq} pieces sent`)
       if (frames === 0) throw new Error('No sound came from the glasses microphone.')
       if (sendError) throw new Error(`Could not pass the recording to the phone app: ${sendError}`)
+      if (live) await new Promise<void>(resolve => setTimeout(resolve, 150))      // one recognizer lets go before the next begins
       await startTranscribe(id, seq)
       const began = Date.now()
       for (;;) {
-        await new Promise<void>(resolve => setTimeout(resolve, 400))
+        await new Promise<void>(resolve => setTimeout(resolve, 200))
         let now: { state: string; text: string; detail: string }
         try { now = await heardState(id) } catch { if (Date.now() - began > 55000) throw new Error('The phone app stopped answering.'); continue }
         if (now.state === 'done') { note(`transcribed: ${now.detail}`); return now.text }
@@ -191,7 +198,13 @@ export interface Speech {
   at: number
   /** The sound so far, a little before the first word included. */
   sound(): Uint8Array
+  /** Set to be given the rest of the sound as it comes in. */
+  more?: (bytes: Uint8Array) => void
 }
+
+let level = 0
+/** How loud the voice in the ear is, 0 to 1, for the orb. */
+export function earLevel(): number { return level }
 
 export interface EarEvents {
   began(s: Speech): void
@@ -243,6 +256,7 @@ export async function openEar(on: EarEvents): Promise<() => Promise<void>> {
     const enough = loud >= LEAST_MS
     kept = undefined
     speech = undefined
+    level = 0
     if (s && told && enough) on.ended(s)
   }
   const take = (f: { sampleOffset: number }, raw: ArrayLike<number>): void => {
@@ -253,7 +267,7 @@ export async function openEar(on: EarEvents): Promise<() => Promise<void>> {
     const gap = next >= 0 ? Math.min(f.sampleOffset - next, MAX_FILL_SAMPLES) : 0
     next = f.sampleOffset + n
     frameAt = Date.now()
-    if (gap > 0 && kept) { kept.push(new Uint8Array(gap * 2)); length += gap / 16; quiet += gap / 16 }
+    if (gap > 0 && kept) { const fill = new Uint8Array(gap * 2); kept.push(fill); speech?.more?.(fill); length += gap / 16; quiet += gap / 16 }
     let sum = 0
     for (let i = 0; i + 1 < bytes.length; i += 2) {
       let v = bytes[i] | (bytes[i + 1] << 8)
@@ -281,7 +295,9 @@ export async function openEar(on: EarEvents): Promise<() => Promise<void>> {
       speech = { at: Date.now(), sound: () => join(all) }
     }
     kept.push(bytes)
+    speech?.more?.(bytes)
     length += ms
+    level = Math.max(0, Math.min(1, (rms - Math.max(floor * 2, 150)) / 2500))
     if (isLoud) { loud += ms; quiet = 0 } else quiet += ms
     if (!told && loud >= LEAST_MS) { told = true; on.began(speech!) }
     const was = length - ms
@@ -315,6 +331,61 @@ export async function openEar(on: EarEvents): Promise<() => Promise<void>> {
     throw new Error(reason(error))
   }
   return close
+}
+
+/** Speech being turned into words as it is said. */
+export interface Words {
+  /** The words so far. */
+  text(): string
+  /** Hands over more sound. */
+  push(bytes: Uint8Array): void
+  /** It is over: the final words. Throws when the phone cannot do this. */
+  end(): Promise<string>
+  /** Not for us after all. */
+  drop(): void
+}
+
+export function liveWords(expect: string, changed: () => void): Words {
+  const id = `l${Date.now().toString(36)}${(counter++).toString(36)}`
+  let waiting: Uint8Array[] = []
+  let text = ''
+  let sending: Promise<void> | undefined
+  let over = false
+  let trouble: unknown
+  let cut = false                // the recognizer stopped before the speaker did
+  const gather = (): string => {
+    const all = new Uint8Array(waiting.reduce((n, p) => n + p.length, 0))
+    let at = 0
+    for (const p of waiting) { all.set(p, at); at += p.length }
+    waiting = []
+    return base64(all)
+  }
+  const heard = (t: string): void => { if (t && t !== text) { text = t; changed() } }
+  // One piece at a time, each as big as what came in meanwhile. While nobody speaks up it still asks now and
+  // then, because the words arrive a little after the sound.
+  const pump = async (): Promise<void> => {
+    while (!over && !trouble) {
+      try {
+        const now = await livePiece(id, gather(), { expect })
+        heard(now.text)
+        if (now.final && !over) { cut = true; return }
+      } catch (error) { trouble = error; return }
+      await new Promise<void>(resolve => setTimeout(resolve, 90))
+    }
+  }
+  return {
+    text: () => text,
+    push: bytes => { if (over) return; waiting.push(bytes); if (!sending) sending = pump() },
+    drop: () => { if (over) return; over = true; void livePiece(id, '', { drop: true, expect }).catch(() => undefined) },
+    end: async () => {
+      over = true
+      await sending
+      if (trouble) throw trouble
+      if (cut) throw new Error('it stopped early')
+      const last = await livePiece(id, gather(), { end: true, expect })
+      return last.text || text
+    },
+  }
 }
 
 /** The words in a piece of sound, worked out on the phone itself. '' when there are none. */

@@ -1,7 +1,7 @@
 // Shared state and actions. The glasses and phone screens both read from here.
 import { navigationController, scrollController, speechRecognition, state, storage, Toast, type ScrollController, type State } from 'rapp'
 import { roughPlace } from './weather'
-import { startRecording, type Recording } from './recorder'
+import { earLevel, startRecording, type Recording } from './recorder'
 import { alertDone, askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, navStart, type Place, type Draft, type Hub, type Message, type Task } from './link'
 import { distanceText, endTrip, guide, onGuide, places, setSeen, setTrip, tripName } from './trip'
 
@@ -250,7 +250,7 @@ function awake(): void {
   if (route() === 'home' || onCard()) return     // the card takes itself down
   idle = setTimeout(() => {
     // Never shrink mid-sentence, mid-send, or while the phone is ringing.
-    if (listening || sending || thinking || transcribing || route() === 'call') awake()
+    if (listening || earUp || sending || thinking || transcribing || route() === 'call') awake()
     else {
       const waiting = route() === 'offer'
       collapse()
@@ -733,7 +733,7 @@ const two = (n: number): number => Math.round(n * 100) / 100
 
 export function orbTick(): void {
   const here = route()
-  const hearing = listening && here === 'dictate'
+  const hearing = (listening || earUp) && here === 'dictate'
   const working = (transcribing && here === 'dictate') || (thinking && here === 'answer')
   if (!hearing && !working) {
     if (orbOn.get() !== 0) { put(orbOn, 0); put(textOn, 1) }
@@ -744,9 +744,9 @@ export function orbTick(): void {
     put(orbScale, 1); put(ring1, 1); put(ring2, 1); put(ring3, 1)
     return
   }
-  if (hearing && rec) {
+  if (hearing && (rec || earUp)) {
     // Jumps up with your voice, then eases back down; each ring follows the one inside it.
-    orbLevel = Math.max(rec.level(), orbLevel * 0.6)
+    orbLevel = Math.max(rec ? rec.level() : earLevel(), orbLevel * 0.6)
     put(orbScale, two(0.86 + 0.2 * orbLevel))
     put(ring3, two(0.35 + 0.65 * lag2))
     put(ring2, two(0.35 + 0.65 * lag1))
@@ -1064,6 +1064,7 @@ async function actOnCall(action: 'answer' | 'decline'): Promise<void> {
 /** Back to the clock in the corner. Texts that are still waiting keep the bell lit. */
 export function collapse(): void {
   talking = false
+  earUp = false
   clearCard()
   void cancelDictation()
   askRun++
@@ -1924,6 +1925,13 @@ export function setHands(on: boolean): void { hands = on; if (!on) talking = fal
 // A conversation: with voice control on, Claude's answer stays up and the mic keeps listening, so the next
 // thing said simply goes on from there. It ends with "that is all", or when nothing is said for a while.
 let talking = false
+// The listening screen while voice control's own ear does the listening: it comes up the moment the wake words
+// are heard, the mic never closes in between, and the words appear as they are said.
+let earUp = false
+let earFinish: () => void = () => undefined
+let earSince = 0
+/** What to do when the first button is pressed on that screen. */
+export function onEarFinish(then: () => void): void { earFinish = then }
 let offerGoesOn = false
 const TALK_TITLE = 'Claude  ·  say "that is all" to end'
 
@@ -1943,9 +1951,61 @@ export function screen(): Route { return route() }
 
 function fromDash(open: () => void): void { collapse(); openDash(); open() }
 
+/** The end of what has been said so far, as much as fits beside the orb. */
+function lastWords(words: string): string { return words.length > 108 ? `…${words.slice(-107)}` : words }
+
+// Words on the lens while the mic is open share the Bluetooth link with the sound itself, and too much drawing
+// used to cut the sound up. So they are drawn a couple of times a second at most, always the newest.
+const LIVE_MS = 400
+let liveAt = 0
+let liveNext: (() => void) | undefined
+let liveTimer: ReturnType<typeof setTimeout> | undefined
+function liveLine(draw: () => void): void {
+  liveNext = draw
+  if (liveTimer) return
+  liveTimer = setTimeout(() => {
+    liveTimer = undefined
+    liveAt = Date.now()
+    liveNext?.()
+    liveNext = undefined
+  }, Math.max(0, LIVE_MS - (Date.now() - liveAt)))
+}
+
 /** Everything a spoken command can set off, besides the buttons on screen. */
 export const spoken = {
   start(): void { ready = []; awake() },
+  listening(): boolean { return earUp && route() === 'dictate' },
+  /** Brings up the listening screen, over whatever is there. */
+  earOpen(): void {
+    if (earUp || route() === 'dictate') return
+    if (onCard()) dropCard()
+    stopFollow()
+    earSince = screenAt
+    earUp = true
+    asking = true
+    tasking = false
+    convo = undefined
+    target = undefined
+    put(useLabel, 'Done')
+    put(dictStatus, 'Listening…')
+    put(dictText, 'Go ahead.')
+    nav.push('dictate')
+    enter()
+    orbTick()
+  },
+  earWords(words: string): void { if (earUp) liveLine(() => { if (earUp) { put(dictText, lastWords(words) || 'Go ahead.'); awake() } }) },
+  /** In a conversation the answer stays up: what is being said shows in the line above it. */
+  talkWords(words: string): void {
+    if (route() === 'answer') liveLine(() => { if (route() === 'answer' && !thinking) put(ansTitle, words ? `“${words.length > 40 ? `…${words.slice(-39)}` : words}”` : ansHead) })
+    else if (words && route() === 'offer') flash(clip(words, 46), 2500)
+  },
+  /** Takes it down again: back to what was under it, as if nothing had happened. */
+  earClose(): void {
+    if (!earUp) return
+    earUp = false
+    if (route() === 'dictate') { nav.pop(); enter(); screenAt = earSince; if (route() === 'home') showHome() }
+    orbTick()
+  },
   dash(): void { collapse(); openDash() },
   texts(): void { fromDash(openTexts) },
   today(): void { fromDash(() => openCalendar('today')) },
@@ -2355,7 +2415,7 @@ async function beginRecording(my: number): Promise<void> {
       listenStart = Date.now()
       note('first sound arrived')
       showDictation()
-    }, note)
+    }, note, words => { if (my === run_ && listening && cued) liveLine(() => { if (my === run_ && listening) put(dictText, lastWords(words)) }) })
     if (my !== run_) {                           // stopped while the mic was starting
       void r.cancel()
       return
@@ -2436,6 +2496,7 @@ async function endRecording(): Promise<void> {
 }
 
 async function startDictation(): Promise<void> {
+  earUp = false
   wire()
   const old = sessionId
   run_++
@@ -2544,6 +2605,7 @@ function openDictation(): void {
 
 /** The first button while dictating. Listening: Done, which shows the words. After that: Send (or Ask). */
 async function useDictation(): Promise<void> {
+  if (earUp) { earFinish(); return }
   if (listening) {
     await endListening()
     return
@@ -2705,7 +2767,7 @@ async function submitAsk(question: string): Promise<void> {
     askFresh = false
     const began = Date.now()
     for (;;) {
-      await pause(1000)
+      await pause(250)
       if (my !== askRun) return               // closed, or a newer question
       if (Date.now() - began > ASK_WAIT_MS) {
         text = 'No answer came back in time. Try again.'

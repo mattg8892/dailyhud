@@ -8,15 +8,16 @@ export const phone = {
   trip: undefined as undefined | Record<string, unknown>, places: [] as unknown[], route: undefined as unknown, routeFail: '', roads: [] as number[][],
   alerts: [] as Array<{ id: string; app: string; text: string }>,
   people: [{ id: '7', name: 'Sam' }], call: { ringing: false, who: '', since: 0, canAnswer: true, canDecline: true },
-  local: [] as boolean[], expect: '', hearFail: '',
+  local: [] as boolean[], lives: 0, drops: 0, expect: '', hearFail: '',
   log: [] as Array<Record<string, unknown>>,
 }
 let trips = 0
+const pieces = new Map<string, number>()
 const waiting: Array<() => void> = []
 export function changed() { phone.v++; for (const w of waiting.splice(0)) w() }
 function handle(q: Record<string, any>): Record<string, unknown> {
   if (q.t !== KEY) return { ok: false, error: 'Wrong link key' }
-  if (!['hub', 'heard', 'askState', 'audio', 'wait', 'transcribe'].includes(q.op)) phone.log.push(q)
+  if (!['hub', 'heard', 'askState', 'audio', 'wait', 'transcribe', 'live'].includes(q.op)) phone.log.push(q)
   switch (q.op) {
     case 'hub': {
       const out: Record<string, unknown> = {
@@ -41,6 +42,13 @@ function handle(q: Record<string, any>): Record<string, unknown> {
     case 'heard': return phone.hearFail ? { ok: true, state: 'error', answer: '', detail: phone.hearFail } : { ok: true, state: 'done', answer: phone.heard, detail: '' }
     case 'askState': return { ok: true, ...phone.ask }
     case 'transcribe': phone.local.push(!!q.local); phone.expect = q.expect; return { ok: true }
+    case 'live': {
+      if (phone.hearFail) return { ok: false, error: phone.hearFail }
+      if (q.drop) { phone.drops++; return { ok: true, text: '', final: true } }
+      if (!pieces.has(q.id)) phone.lives++
+      const n = (pieces.get(q.id) ?? 0) + 1; pieces.set(q.id, n); phone.expect = q.expect
+      return { ok: true, text: n > 3 || q.end ? phone.heard : '', final: !!q.end }
+    }
     case 'ask': case 'text': case 'dial': case 'call': case 'ping': return { ok: true }
     default: return { ok: false, error: 'Unknown request' }
   }

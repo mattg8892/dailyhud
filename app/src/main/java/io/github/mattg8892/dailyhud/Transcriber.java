@@ -121,9 +121,10 @@ final class Transcriber {
     // no other recognizer is tried, nothing goes to Claude for tidying, and no record is kept.
     private static boolean jobLocal;
     private static String jobExpect = "";                      // the wake words, so the recognizer leans towards them
-    private static synchronized ArrayList<String> expected() {
+    private static synchronized ArrayList<String> expected() { return expecting(jobExpect); }
+    static ArrayList<String> expecting(String wake) {
         ArrayList<String> all = new ArrayList<>(EXPECTED);
-        if (!jobExpect.isEmpty()) { all.remove("Hey Claude"); all.add(0, jobExpect); }
+        if (!wake.isEmpty() && wake.length() <= 60) { all.remove("Hey Claude"); all.add(0, wake); }
         return all;
     }
     private static final int LOCAL_WAYS = 2;

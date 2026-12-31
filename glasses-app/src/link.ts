@@ -1,0 +1,339 @@
+// Talks to the DailyHUD phone app over a connection that never leaves the phone.
+// One line of JSON out, one line of JSON back.
+import { storage, TcpSocket } from 'rapp'
+
+const HOST = '127.0.0.1'
+const PORT = 38927
+const KEY_NAME = 'linkKey'
+
+export interface Message {
+  key: string
+  who: string
+  app: string
+  text: string
+  when: number
+  gone: boolean
+}
+
+export class LinkError extends Error {
+  constructor(readonly kind: 'nokey' | 'unreachable' | 'wrongkey' | 'refused', message: string) {
+    super(message)
+  }
+}
+
+let cachedKey: string | undefined
+
+export async function getKey(): Promise<string> {
+  if (cachedKey !== undefined) return cachedKey
+  const saved = await storage.get(KEY_NAME)
+  cachedKey = typeof saved === 'string' ? saved : ''
+  return cachedKey
+}
+
+export async function setKey(key: string): Promise<void> {
+  cachedKey = key.trim()
+  await storage.set(KEY_NAME, cachedKey)
+}
+
+function encode(text: string): Uint8Array {
+  const out: number[] = []
+  for (let i = 0; i < text.length; i++) {
+    let c = text.charCodeAt(i)
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      const d = text.charCodeAt(i + 1)
+      if (d >= 0xdc00 && d <= 0xdfff) {
+        c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00)
+        i++
+      }
+    }
+    if (c < 0x80) out.push(c)
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63))
+    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63))
+    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63))
+  }
+  return new Uint8Array(out)
+}
+
+function decode(bytes: number[]): string {
+  let out = ''
+  for (let i = 0; i < bytes.length; ) {
+    const b = bytes[i++]
+    let c = b
+    let more = 0
+    if (b >= 0xf0) { c = b & 7; more = 3 }
+    else if (b >= 0xe0) { c = b & 15; more = 2 }
+    else if (b >= 0xc0) { c = b & 31; more = 1 }
+    while (more-- > 0 && i < bytes.length) c = (c << 6) | (bytes[i++] & 63)
+    if (c >= 0x10000) {
+      c -= 0x10000
+      out += String.fromCharCode(0xd800 + (c >> 10), 0xdc00 + (c & 1023))
+    } else out += String.fromCharCode(c)
+  }
+  return out
+}
+
+export interface Person {
+  id: string
+  name: string
+}
+
+/**
+ * Something Claude proposed from a spoken request, waiting for a press: a new text to a quick
+ * contact, a reply to a waiting text, a phone call, or checking off a task.
+ */
+export interface Draft {
+  kind?: 'text' | 'reply' | 'call' | 'done' | 'add'
+  id: string
+  name: string
+  text: string
+}
+
+export interface Task {
+  id: string
+  title: string
+  label: string
+  today: boolean
+}
+
+export interface Note {
+  id: string
+  text: string
+  pinned: boolean
+}
+
+/** Everything the phone app knows that the glasses show. */
+export interface Hub {
+  access: boolean
+  messages: Message[]
+  call: { ringing: boolean; who: string; since: number; canAnswer: boolean; canDecline: boolean }
+  missed: string[]
+  battery: { phone: number; glasses: number }
+  today: { state: string; problem: string; open?: number; due: number; tasks: Task[] }
+  calendar: { allowed: boolean; events: string[] }
+  notes: Note[]
+  /** Quick contacts: the phone's Favorites. Only names and ids come here, never numbers. */
+  people: { allowed: boolean; canText: boolean; canCall: boolean; list: Person[] }
+  /** False when the phone app is an older version that only knows about texts. */
+  full: boolean
+}
+
+interface Reply extends Partial<Omit<Hub, 'full'>> {
+  ok: boolean
+  error?: string
+  state?: string
+  answer?: string
+  detail?: string
+  draft?: Draft
+  notesV?: number
+}
+
+async function call(request: Record<string, unknown>, waitMs = 4000): Promise<Reply> {
+  // With no key yet we still connect: it tells "phone app not running" apart from "not linked".
+  const key = await getKey()
+  const socket = new TcpSocket()
+  const received: number[] = []
+  const reply = await new Promise<Reply>((resolve, reject) => {
+    let settled = false
+    const cleanups: Array<() => void> = []
+    const settle = (finish: () => void): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      for (const off of cleanups) off()
+      void socket.close().catch(() => undefined)
+      finish()
+    }
+    const timer = setTimeout(() => settle(() => reject(new LinkError('unreachable', 'timeout'))), waitMs)
+    cleanups.push(socket.onData(bytes => {
+      for (let i = 0; i < bytes.length; i++) {
+        if (bytes[i] === 10) {
+          settle(() => {
+            try { resolve(JSON.parse(decode(received)) as Reply) }
+            catch { reject(new LinkError('unreachable', 'bad answer')) }
+          })
+          return
+        }
+        received.push(bytes[i])
+      }
+    }))
+    cleanups.push(socket.onError(error => settle(() => reject(new LinkError('unreachable', String(error.code))))))
+    cleanups.push(socket.onClose(event => settle(() => reject(new LinkError('unreachable', `closed ${event.reason} ${event.errorCode ?? ''}`.trim())))))
+    socket.connect({ host: HOST, port: PORT, connectTimeoutMs: 1500 })
+      .then(() => socket.send(encode(JSON.stringify({ ...request, t: key }) + '\n')))
+      .catch((error: unknown) => {
+        const e = error as { code?: unknown; message?: unknown }
+        settle(() => reject(new LinkError('unreachable', String(e?.code ?? e?.message ?? error))))
+      })
+  })
+  if (!reply.ok && reply.error === 'Wrong link key') {
+    throw key ? new LinkError('wrongkey', reply.error) : new LinkError('nokey', 'No link key yet')
+  }
+  return reply
+}
+
+/** Returns whether the phone app has notification access. */
+export async function ping(): Promise<boolean> {
+  const reply = await call({ op: 'ping' })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'refused')
+  return reply.access === true
+}
+
+export async function list(): Promise<{ messages: Message[]; access: boolean }> {
+  const reply = await call({ op: 'list' })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'refused')
+  return { messages: reply.messages ?? [], access: reply.access === true }
+}
+
+const NOTHING = {
+  call: { ringing: false, who: '', since: 0, canAnswer: false, canDecline: false },
+  missed: [] as string[],
+  battery: { phone: -1, glasses: -1 },
+  today: { state: 'old', problem: '', due: 0, tasks: [] as Task[] },
+  calendar: { allowed: false, events: [] as string[] },
+  people: { allowed: false, canText: false, canCall: false, list: [] as Person[] },
+  notes: [] as Note[],
+}
+
+// The notes are only sent again when they have changed; until then the last ones stand.
+let notes: Note[] = []
+let notesV = -1
+
+/**
+ * Waits until the phone app says something has changed (a new text, a call), or about 25 seconds.
+ * Returns the phone's change counter; -2 when the phone app is an older one without this.
+ */
+export async function waitChange(seen: number): Promise<number> {
+  const reply = await call({ op: 'wait', v: seen }, 40000) as Reply & { v?: number }
+  if (!reply.ok) {
+    if (reply.error === 'Unknown request') return -2
+    throw new LinkError('refused', reply.error ?? 'refused')
+  }
+  return typeof reply.v === 'number' ? reply.v : seen
+}
+
+export async function hub(): Promise<Hub> {
+  const reply = await call({ op: 'hub', notesV })
+  if (!reply.ok && reply.error === 'Unknown request') {      // older phone app: texts only
+    const basic = await list()
+    return { ...NOTHING, ...basic, full: false }
+  }
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'refused')
+  if (reply.notes) {
+    notes = reply.notes
+    notesV = reply.notesV ?? -1
+  }
+  return {
+    notes,
+    access: reply.access === true,
+    messages: reply.messages ?? [],
+    call: reply.call ?? NOTHING.call,
+    missed: reply.missed ?? [],
+    battery: reply.battery ?? NOTHING.battery,
+    today: reply.today ?? NOTHING.today,
+    calendar: reply.calendar ?? NOTHING.calendar,
+    people: reply.people ?? NOTHING.people,
+    full: true,
+  }
+}
+
+export async function taskDone(id: string): Promise<void> {
+  const reply = await call({ op: 'taskDone', id }, 14000)
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not mark it done')
+}
+
+export async function noteAdd(text: string): Promise<void> {
+  const reply = await call({ op: 'noteAdd', text })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not save it')
+}
+
+export async function notePin(id: string, on: boolean): Promise<void> {
+  const reply = await call({ op: 'notePin', id, on })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not pin it')
+}
+
+export async function noteDelete(id: string): Promise<void> {
+  const reply = await call({ op: 'noteDelete', id })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not delete it')
+}
+
+/** Adds a task to the list on the phone. */
+export async function taskAdd(title: string): Promise<void> {
+  const reply = await call({ op: 'taskAdd', title }, 14000)
+  if (!reply.ok) throw new LinkError('refused', reply.error === 'Unknown request' ? 'Update the DailyHUD phone app first.' : reply.error ?? 'Could not add it')
+}
+
+export async function callAction(action: 'answer' | 'decline'): Promise<void> {
+  const reply = await call({ op: 'call', action })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not do that')
+}
+
+/** Hands a spoken question to the phone app, which asks Claude. The answer is fetched with askState. */
+export async function askStart(question: string, fresh: boolean): Promise<void> {
+  // fresh: a new conversation, so the phone app forgets the earlier back-and-forth first
+  const reply = await call({ op: 'ask', q: question, fresh })
+  if (!reply.ok) {
+    throw new LinkError('refused', reply.error === 'Unknown request'
+      ? 'Update the DailyHUD phone app to use Ask.' : reply.error ?? 'Could not ask')
+  }
+}
+
+export async function askState(): Promise<{ state: string; answer: string; draft?: Draft }> {
+  const reply = await call({ op: 'askState' })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not check')
+  return { state: reply.state ?? 'idle', answer: reply.answer ?? '', draft: reply.draft }
+}
+
+/** One piece of a recording, for the phone app to transcribe. */
+export async function sendAudio(id: string, seq: number, data: string): Promise<void> {
+  const reply = await call({ op: 'audio', id, seq, d: data }, 6000)
+  if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'The phone app refused the audio'))
+}
+
+export async function startTranscribe(id: string, parts: number): Promise<void> {
+  const reply = await call({ op: 'transcribe', id, parts }, 6000)
+  if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not start transcribing'))
+}
+
+export async function heardState(id: string): Promise<{ state: string; text: string; detail: string }> {
+  const reply = await call({ op: 'heard', id })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not check')
+  return { state: reply.state ?? 'idle', text: reply.answer ?? '', detail: reply.detail ?? '' }
+}
+
+function needsNewPhoneApp(reply: Reply, what: string): string {
+  return reply.error === 'Unknown request' ? 'Update the DailyHUD phone app first.' : reply.error ?? what
+}
+
+/** A new text to a quick contact, sent by the phone as an ordinary text message. */
+export async function textPerson(id: string, text: string): Promise<void> {
+  const reply = await call({ op: 'text', id, text }, 8000)
+  if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Not sent'))
+}
+
+/** A phone call to a quick contact, placed by the phone. */
+export async function dialPerson(id: string): Promise<void> {
+  const reply = await call({ op: 'dial', id }, 8000)
+  if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not call'))
+}
+
+/** Sends the reply. Throws LinkError with the phone app's reason when it is not sent. */
+export async function sendReply(messageKey: string, text: string): Promise<void> {
+  const reply = await call({ op: 'reply', key: messageKey, text })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Not sent')
+}
+
+/** Takes the message off the glasses list. It stays unread on the phone. */
+export async function ignoreMessage(messageKey: string): Promise<void> {
+  const reply = await call({ op: 'ignore', key: messageKey })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not ignore')
+}
+
+export function explain(error: unknown): string {
+  if (error instanceof LinkError) {
+    if (error.kind === 'nokey') return 'Phone app found, not linked yet. Paste the link key on the phone screen.'
+    if (error.kind === 'wrongkey') return 'Link key is wrong. Copy and paste it again.'
+    if (error.kind === 'refused') return error.message
+    return `Phone app not reachable (${error.message}). Open DailyHUD on the phone.`
+  }
+  return String((error as Error)?.message ?? error)
+}

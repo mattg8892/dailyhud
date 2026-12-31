@@ -1,0 +1,15 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+node_modules/
+*.apk
+*.rpk
+# Signing keys never belong in this repository.
+*.keystore
+*.jks
+*.p12
+*.pem
+*.der
+.env*

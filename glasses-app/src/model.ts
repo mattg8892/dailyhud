@@ -1,0 +1,2229 @@
+// Shared state and actions. The glasses and phone screens both read from here.
+import { navigationController, scrollController, speechRecognition, state, storage, Toast, type ScrollController, type State } from 'rapp'
+import { startRecording, type Recording } from './recorder'
+import { askStart, askState, callAction, dialPerson, explain, hub, ignoreMessage, noteAdd, noteDelete, notePin, sendReply, taskAdd, taskDone, textPerson, type Draft, type Hub, type Message, type Note, type Task } from './link'
+
+export const CANNED = [
+  'Yes',
+  'No',
+  'OK',
+  'On my way',
+  'Call you in a few',
+  "Can't talk right now, I'll text you later",
+  'Thanks',
+]
+
+export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'today' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'notes'
+// The app opens small: 'home' is the clock in the corner. A press opens 'dash', the dashboard,
+// and its buttons lead to the cards: texts, today's tasks, the calendar.
+export const nav = navigationController({ initialRoute: 'home' })
+
+function route(): Route {
+  return nav.current().name as Route
+}
+
+// ---- What each screen shows -------------------------------------------------
+
+/** Sets a value only when it changed, so an unchanged screen sends nothing to the glasses. */
+function put<T extends string | number | boolean>(s: State<T>, value: T): void {
+  if (s.get() !== value) s.set(value)
+}
+
+// The collapsed corner: clock, a bell with a count, and a new text shown for a few seconds.
+export const clock = state('')
+export const bellOn = state(0)            // 1 shows the bell, 0 hides it
+export const bellCount = state('')
+export const cornerBattery = state('')    // "Glasses 76%" or "Phone 82%"
+export const cornerLine = state('')       // the one centered line: time, date, temperature, battery
+export const peek = state('')
+
+// The dashboard and its cards
+export const dashTitle = state('')
+export const dashText = state('')
+// The dashboard tiles: a live number on each.
+export const tileTexts = state('0')
+export const tileToday = state('–')
+export const tileCal = state('–')
+export const tilePeople = state('–')
+export const tileNotes = state('0')
+// The orb beside the words while the mic is open or Claude is thinking. orbOn and textOn swap the
+// middle of the screen between "orb and a few words" and "the full text".
+export const orbOn = state(0)
+export const textOn = state(1)
+export const orbScale = state(1)
+export const ring1 = state(1)
+export const ring2 = state(1)
+export const ring3 = state(1)
+export const todayTitle = state('Today')
+export const todayText = state('')
+export const calText = state('')
+export const callWho = state('')
+export const confirmYes = state('Send')
+export const useLabel = state('Done')       // the first button while dictating: Done, then Send or Ask
+export const ansTitle = state('Claude')
+export const ansText = state('')
+export const ansNext = state('More')
+export const peopleTitle = state('People')
+export const peopleText = state('')
+
+export const linkStatus = state('Connecting to the phone app…')
+export const inboxTitle = state('DailyHUD')
+export const inboxText = state('Connecting…')
+export const nextLabel = state('Next')   // More, Next or Top
+export const replyTitle = state('Quick reply')
+export const replyText = state(CANNED[0])
+export const dictStatus = state('')
+export const dictText = state('')
+export const confirmTitle = state('')
+export const confirmText = state('')
+
+// ---- Which button is highlighted ---------------------------------------------
+//
+// The glasses give no way to start a screen with a button already highlighted. So by default
+// this app draws its own highlight and moves it with the crown ("highlight mode"). If the crown
+// does not move it on some firmware, the phone screen can switch to the glasses' built-in focus.
+
+export const GREEN = 0x44ff66
+export const BLACK = 0x000000
+const COUNT: Record<Route, number> = {
+  home: 1, dash: 7, inbox: 5, reply: 3, dictate: 3, confirm: 2, today: 3, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, notes: 5,
+}
+
+function ringSet(n: number): State<number>[] {
+  const out: State<number>[] = []
+  for (let i = 0; i < n; i++) out.push(state(BLACK))
+  return out
+}
+
+/** Outline color of each button, by screen. Green on the highlighted one. */
+export const rings: Record<Route, State<number>[]> = {
+  people: ringSet(4), offer: ringSet(3), notes: ringSet(5),
+  home: ringSet(1), dash: ringSet(7), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
+  confirm: ringSet(2), today: ringSet(3), calendar: ringSet(1), call: ringSet(3), answer: ringSet(3),
+}
+/** True when the glasses' built-in focus drives the buttons instead of this app's highlight. */
+export const builtInFocus = state(false)
+export const crownStatus = state('Highlight mode: this app moves the highlight.')
+let selected = 0
+let mainButton = 0     // the button a press runs when the glasses' own focus has nothing selected
+
+function paint(): void {
+  const here = route()
+  for (const name of Object.keys(rings) as Route[]) {
+    rings[name].forEach((ring, i) => {
+      ring.set(!builtInFocus.get() && name === here && i === selected ? GREEN : BLACK)
+    })
+  }
+}
+
+/** Call after any change of screen: the highlight starts on the first (main) button. */
+export function enter(start = 0): void {
+  selected = start
+  mainButton = start
+  paint()
+  awake()
+}
+
+export function moveHighlight(step: 1 | -1): void {
+  awake()
+  const n = COUNT[route()]
+  selected = (selected + step + n) % n
+  paint()
+}
+
+const ACTIONS: Record<Route, Array<() => void>> = {
+  home: [() => pressHome()],
+  dash: [() => openTexts(), () => openToday(), () => openCalendar(), () => openAsk(), () => openPeople(), () => openNotes(), () => collapse()],
+  // Next is the main button, so a stray press never deletes anything.
+  notes: [() => nextNote(), () => newNote(), () => { void togglePin() }, () => askDeleteNote(), () => back()],
+  // Next is the main button, so a stray press never texts or calls anyone.
+  people: [() => nextPerson(), () => textTo(), () => askCall(), () => back()],
+  answer: [() => answerMore(), () => openAsk(), () => back()],
+  inbox: [() => openDictation(), () => openQuick(), () => nextMessage(), () => { void ignoreCurrent() }, () => back()],
+  today: [() => nextTask(), () => askDone(), () => back()],
+  calendar: [() => back()],
+  call: [() => leaveCall(), () => { void actOnCall('answer') }, () => { void actOnCall('decline') }],
+  reply: [() => useCanned(), () => nextCanned(), () => back()],
+  // Redo puts the highlight back on the first button, so the next press is Done, not Redo again.
+  // Every step of a conversation with Claude has the same three buttons: Confirm, Retry, Cancel.
+  dictate: [() => { void useDictation() }, () => { enter(); void startDictation() }, () => cancelStep()],
+  offer: [() => { void confirmGo() }, () => offerRetry?.(), () => cancelConvo()],
+  confirm: [() => { void confirmGo() }, () => back()],
+}
+
+/** Runs a button. */
+export function run(screen: Route, i: number): void {
+  stopFollow()                                    // a press takes over from any spoken answer being waited for
+  ACTIONS[screen][i]?.()
+}
+
+/** A crown press: the highlighted button, or the main button under built-in focus. */
+export function press(): void {
+  awake()
+  run(route(), builtInFocus.get() ? mainButton : selected)
+}
+
+// ---- Collapsed and expanded ---------------------------------------------------
+
+const IDLE_MS = 20000           // an open screen left alone shrinks back to the corner
+const IDLE_DICTATED_MS = 45000  // longer when there are dictated words waiting
+const IDLE_ANSWER_MS = 90000    // an answer stays up long enough to read slowly
+let idle: ReturnType<typeof setTimeout> | undefined
+
+/** Something happened: restart the count toward shrinking back to the corner. */
+function awake(): void {
+  if (idle) clearTimeout(idle)
+  idle = undefined
+  if (route() === 'home') return
+  idle = setTimeout(() => {
+    // Never shrink mid-sentence, mid-send, or while the phone is ringing.
+    if (listening || sending || thinking || transcribing || route() === 'call') awake()
+    else collapse()
+  }, route() === 'answer' ? IDLE_ANSWER_MS : route() === 'dictate' || route() === 'offer' ? IDLE_DICTATED_MS : IDLE_MS)
+}
+
+/** A press on the corner: the dashboard, with Claude highlighted, so a second press starts talking. */
+function openDash(): void {
+  clearCard()
+  showHome()
+  showDash()
+  nav.push('dash')
+  enter(3)
+}
+
+function openTexts(): void {
+  if (messages.length === 0) {
+    Toast.show('No texts waiting')
+    return
+  }
+  index = 0
+  page = 0
+  showInbox()
+  nav.push('inbox')
+  enter()
+  autoScroll(true)
+}
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
+
+function batteryText(): string {
+  const b = info.battery
+  if (b.glasses >= 0) return `Glasses ${b.glasses}%`
+  return b.phone >= 0 ? `Phone ${b.phone}%` : ''
+}
+
+let temperature = ''      // "31°F", or '' when it is not known
+
+export function setTemperature(text: string): void {
+  temperature = text
+  paintCorner()
+  if (route() === 'dash') showDash()
+}
+
+// Each part of the top line can be turned off on the phone screen. The parts that are left
+// are joined and centered, so turning one off just closes the gap.
+export type TopItem = 'time' | 'date' | 'temp' | 'battery'
+const TOP_NAMES: Record<TopItem, string> = { time: 'Time', date: 'Date', temp: 'Temperature', battery: 'Battery' }
+const topOn: Record<TopItem, boolean> = { time: true, date: true, temp: true, battery: true }
+export const topLabels: Record<TopItem, State<string>> = {
+  time: state('Time: on'), date: state('Date: on'), temp: state('Temperature: on'), battery: state('Battery: on'),
+}
+export const weatherStatus = state('Weather: not checked yet.')
+
+function paintTop(): void {
+  for (const item of Object.keys(topOn) as TopItem[]) put(topLabels[item], `${TOP_NAMES[item]}: ${topOn[item] ? 'on' : 'off'}`)
+  paintCorner()
+  if (route() === 'dash') showDash()
+}
+
+export async function loadTop(): Promise<void> {
+  const saved = await storage.get('topLine')
+  if (typeof saved === 'string') {
+    try {
+      const off = JSON.parse(saved) as Partial<Record<TopItem, boolean>>
+      for (const item of Object.keys(topOn) as TopItem[]) if (off[item] === false) topOn[item] = false
+    } catch { /* keep everything on */ }
+  }
+  const gap = await storage.get('topGap')
+  if (typeof gap === 'number') setGap(gap, false)
+  paintTop()
+}
+
+export async function toggleTop(item: TopItem): Promise<void> {
+  topOn[item] = !topOn[item]
+  paintTop()
+  await storage.set('topLine', JSON.stringify(topOn))
+}
+
+function topParts(): string[] {
+  const [time, date] = clock.get().split('  ·  ')
+  return [
+    topOn.time ? time : '', topOn.date ? date ?? '' : '',
+    topOn.temp ? temperature : '', topOn.battery ? batteryText() : '',
+  ].filter(part => part)
+}
+
+// How far apart the parts of the top line sit: the number of spaces on each side of the dot.
+export const GAP_MAX = 8
+export const topGap = state(1)
+export const gapLabel = state('Spacing: 1')
+
+function paintGap(): void {
+  put(gapLabel, `Spacing: ${topGap.get()}`)
+  paintCorner()
+}
+
+/** Sets the spacing. `save` is false while a slider is still being dragged. */
+export function setGap(value: number, save = true): void {
+  const n = Math.max(0, Math.min(GAP_MAX, Math.round(Number(value) || 0)))
+  put(topGap, n)
+  paintGap()
+  if (save) void storage.set('topGap', n).catch(() => undefined)
+}
+
+export function nudgeGap(step: 1 | -1): void {
+  setGap(topGap.get() + step)
+}
+
+/** The top line of the corner, as one centered line. */
+function paintCorner(): void {
+  const pad = ' '.repeat(topGap.get())
+  put(cornerLine, topParts().join(`${pad}·${pad}`))
+}
+
+function showDash(): void {
+  const t = info.today
+  const events = info.full && info.calendar.allowed ? info.calendar.events : []
+  put(tileTexts, String(messages.length))
+  put(tileToday, info.full && t.state === 'ok' ? String(t.due > 0 ? t.due : t.open ?? t.tasks.length) : '–')
+  // Just the time of the next event, without AM or PM, so it fits the tile.
+  const time = events.length > 0 ? /^\s*(\d{1,2}(:\d{2})?)/.exec(events[0])?.[1] : undefined
+  put(tileCal, time ?? (events.length > 0 ? '1' : '–'))
+  put(tilePeople, info.people?.list ? String(info.people.list.length) : '–')
+  put(tileNotes, String(notes.length))
+  // Two lines under the tiles: what most needs attention, then what is coming up.
+  let first: string
+  if (info.missed.length > 0) first = `Missed call: ${clip(info.missed[info.missed.length - 1], 26)}`
+  else if (messages.length > 0) first = `Text from ${clip(messages[0].who, 28)}`
+  else if (!info.full) first = 'Update the phone app'
+  else if (t.state === 'error') first = clip(t.problem, 40)
+  else if (t.state !== 'ok') first = 'Connecting to the phone app…'
+  else if (t.tasks.length > 0) first = `${t.due > 0 ? 'Due' : 'Open'}: ${clip(t.tasks[0].title, 34)}`
+  else first = 'Nothing waiting'
+  const pinned = pinnedText()
+  const second = pinned ? `Note: ${clip(pinned, 34)}`
+    : events.length > 0 ? `Next: ${clip(events[0], 34)}`
+    : info.full && !info.calendar.allowed ? 'Calendar: allow it in the phone app' : ''
+  put(dashText, second ? `${first}\n${second}` : first)
+  put(dashTitle, topParts().join('  ·  ') || 'Dashboard')
+}
+
+// ---- Today: one task at a time, Next / Done / Back ----------------------------
+
+let taskIndex = 0
+
+function showToday(): void {
+  const tasks = info.today.tasks
+  if (tasks.length === 0) {
+    put(todayTitle, 'Today')
+    put(todayText, info.today.state === 'ok' ? 'Nothing open. Add a task in the phone app, or ask Claude to add one.' : (info.today.problem || 'Connecting to the phone app…'))
+    return
+  }
+  if (taskIndex >= tasks.length) taskIndex = 0
+  const task = tasks[taskIndex]
+  put(todayTitle, `Today  (${taskIndex + 1} of ${tasks.length})${task.label ? `  ·  ${task.label}` : ''}`)
+  put(todayText, task.title)
+}
+
+function openToday(): void {
+  taskIndex = 0
+  showToday()
+  nav.push('today')
+  enter()
+}
+
+function nextTask(): void {
+  const n = info.today.tasks.length
+  if (n < 2) {
+    Toast.show(n === 0 ? 'Nothing open' : 'That is the only one')
+    return
+  }
+  taskIndex = (taskIndex + 1) % n
+  showToday()
+}
+
+/** A finished task comes off the lens at once, without waiting for the next check. */
+function dropTask(id: string): void {
+  const t = info.today
+  const gone = t.tasks.find(x => x.id === id)
+  if (!gone) return
+  t.tasks = t.tasks.filter(x => x.id !== id)
+  if (gone.today && t.due > 0) t.due--
+  if (t.open) t.open--
+}
+
+function askDone(): void {
+  const task: Task | undefined = info.today.tasks[taskIndex]
+  if (!task) {
+    Toast.show('Nothing to mark done')
+    return
+  }
+  askConfirm('Mark this done?', task.title, 'Done', async () => {
+    await taskDone(task.id)
+    Toast.show('Marked done')
+    dropTask(task.id)
+    nav.pop()                                      // back to the Today card
+    enter()
+    showToday()
+  })
+}
+
+// ---- People: quick contacts, one at a time, Next / Text / Call / Back -----------
+
+let personIndex = 0
+
+function person(): { id: string; name: string } | undefined {
+  const list = info.people.list
+  if (personIndex >= list.length) personIndex = 0
+  return list[personIndex]
+}
+
+function showPeople(): void {
+  const who = person()
+  if (!who) {
+    put(peopleTitle, 'People')
+    put(peopleText, !info.full ? 'Update the DailyHUD phone app to use quick contacts.'
+      : !info.people.allowed ? 'Open DailyHUD on the phone and tap "Allow contacts".'
+      : 'Star people as Favorites in your Contacts app and they show up here.')
+    return
+  }
+  put(peopleTitle, `People  (${personIndex + 1} of ${info.people.list.length})`)
+  put(peopleText, who.name)
+}
+
+function openPeople(): void {
+  personIndex = 0
+  showPeople()
+  nav.push('people')
+  enter()
+}
+
+function nextPerson(): void {
+  const n = info.people.list.length
+  if (n < 2) {
+    Toast.show(n === 0 ? 'No quick contacts yet' : 'That is the only one')
+    return
+  }
+  personIndex = (personIndex + 1) % n
+  showPeople()
+}
+
+/** A new text to the person on screen: straight to the mic, then read it and press Send. */
+function textTo(): void {
+  const who = person()
+  if (!who) {
+    Toast.show('No quick contacts yet')
+    return
+  }
+  if (!info.people.canText) {
+    Toast.show('On the phone: open DailyHUD, tap "Allow sending texts"')
+    return
+  }
+  target = { key: '', who: who.name, personId: who.id }
+  noting = false
+  asking = false
+  listenContext = ''
+  followUp = false
+  convo = undefined
+  nav.push('dictate')
+  enter()
+  void startDictation()
+}
+
+function askCall(): void {
+  const who = person()
+  if (!who) {
+    Toast.show('No quick contacts yet')
+    return
+  }
+  if (!info.people.canCall) {
+    Toast.show('On the phone: open DailyHUD, tap "Allow phone calls"')
+    return
+  }
+  askConfirm(`Call ${who.name}?`, 'Your phone places the call.', 'Call', async () => {
+    await dialPerson(who.id)
+    Toast.show(`Calling ${who.name}`)
+    collapse()
+  })
+}
+
+// ---- Talking it through ------------------------------------------------------------
+//
+// When Claude asks something back ("What do you want to say?") the mic opens by itself. When a text,
+// a call or a task change is ready it is shown with Confirm (or Send), Retry and Cancel, and nothing
+// happens without a press.
+
+let listenContext = ''           // shown on the listening screen: the question being answered
+let followUp = false             // the mic opened by itself; if nothing is said, it closes again
+let convo: Draft | undefined     // a message being redone by voice, to be offered again when dictated
+let followTimer: ReturnType<typeof setTimeout> | undefined
+/** A press takes over: a mic that was about to open by itself does not. */
+function stopFollow(): void {
+  if (followTimer) clearTimeout(followTimer)
+  followTimer = undefined
+}
+
+/** "Redo": dictate the message again for the same person, then offer it again. */
+function redoDraft(draft: Draft): void {
+  stopFollow()
+  nav.pop()                                      // leave the confirm screen
+  convo = draft
+  asking = false
+  followUp = false
+  target = draft.kind === 'reply' ? { key: draft.id, who: draft.name } : { key: '', who: draft.name, personId: draft.id }
+  listenContext = `New message to ${draft.name}. Say it now.`
+  nav.push('dictate')
+  enter()
+  void startDictation()
+}
+
+/** Claude asked something back: open the mic by itself, with the question kept on screen. */
+function openFollowUp(question: string): void {
+  answerUnder = true
+  askRun++
+  thinking = false
+  asking = true
+  target = undefined
+  convo = undefined
+  listenContext = question
+  followUp = true
+  nav.push('dictate')
+  enter()
+  void startDictation()
+}
+
+// ---- The orb ------------------------------------------------------------------------
+//
+// While the mic is open the orb swells with your voice and its rings light from the middle outward.
+// While the phone works out the words, or Claude is thinking, it breathes slowly. It is only shown
+// then; the rest of the time the full text has the screen.
+
+let orbAnim = true
+export const orbLabel = state('')
+function paintOrbLabel(): void { put(orbLabel, orbAnim ? 'Orb: moves with your voice' : 'Orb: still') }
+paintOrbLabel()
+export async function loadOrb(): Promise<void> {
+  orbAnim = (await storage.get('orbAnim')) !== false
+  paintOrbLabel()
+}
+export async function toggleOrb(): Promise<void> {
+  orbAnim = !orbAnim
+  paintOrbLabel()
+  await storage.set('orbAnim', orbAnim)
+}
+
+const ORB_MS = 160
+let orbTimer: ReturnType<typeof setInterval> | undefined
+let orbLevel = 0
+let orbPhase = 0
+let lag1 = 0
+let lag2 = 0
+const two = (n: number): number => Math.round(n * 100) / 100
+
+export function orbTick(): void {
+  const here = route()
+  const hearing = listening && here === 'dictate'
+  const working = (transcribing && here === 'dictate') || (thinking && here === 'answer')
+  if (!hearing && !working) {
+    if (orbOn.get() !== 0) { put(orbOn, 0); put(textOn, 1) }
+    return
+  }
+  if (orbOn.get() !== 1) { put(orbOn, 1); put(textOn, 0); orbLevel = 0; lag1 = 0; lag2 = 0; orbPhase = 0 }
+  if (!orbAnim) {
+    put(orbScale, 1); put(ring1, 1); put(ring2, 1); put(ring3, 1)
+    return
+  }
+  if (hearing && rec) {
+    // Jumps up with your voice, then eases back down; each ring follows the one inside it.
+    orbLevel = Math.max(rec.level(), orbLevel * 0.6)
+    put(orbScale, two(0.86 + 0.2 * orbLevel))
+    put(ring3, two(0.35 + 0.65 * lag2))
+    put(ring2, two(0.35 + 0.65 * lag1))
+    put(ring1, two(0.45 + 0.55 * orbLevel))
+    lag2 = lag1
+    lag1 = orbLevel
+    return
+  }
+  // Breathing: a slow wave that moves outward through the rings.
+  orbPhase += ORB_MS / 1400
+  const wave = (shift: number): number => 0.5 + 0.5 * Math.sin((orbPhase - shift) * 2 * Math.PI)
+  put(orbScale, two(0.94 + 0.06 * wave(0)))
+  put(ring1, two(0.35 + 0.65 * wave(0)))
+  put(ring2, two(0.35 + 0.65 * wave(0.2)))
+  put(ring3, two(0.35 + 0.65 * wave(0.4)))
+}
+
+/** Starts the orb. Called once when the glasses screen is set up. */
+export function startOrb(): void {
+  if (!orbTimer) orbTimer = setInterval(orbTick, ORB_MS)
+}
+
+let offerRetry: (() => void) | undefined
+
+/** Cancel, anywhere in a conversation with Claude: drop it and go back to the dashboard. */
+function cancelConvo(): void {
+  collapse()
+  openDash()
+}
+
+/** Cancel on the listening screen: a conversation ends; a plain reply goes back to the text it answers. */
+function cancelStep(): void {
+  if (noting) {
+    noting = false
+    listenContext = ''
+    void cancelDictation()
+    back()
+    return
+  }
+  if (asking || convo) {
+    cancelConvo()
+    return
+  }
+  void cancelDictation()
+  back()
+}
+
+/** The last step: what is about to happen, with Confirm (or Send), Retry and Cancel. */
+function askOffer(title: string, text: string, yes: string, action: () => Promise<void>, retry: () => void): void {
+  onYes = action
+  offerRetry = retry
+  confirmShownAt = Date.now()
+  put(confirmTitle, title)
+  put(confirmText, text)
+  put(confirmYes, yes)
+  nav.push('offer')
+  enter()
+}
+
+/** What Claude proposed from a spoken request: shown for a press, never done on its own. */
+function offerDraft(draft: Draft): void {
+  const kind = draft.kind ?? 'text'
+  // Retry on a message dictates it again for the same person. Retry on anything else starts the request over.
+  const again = (): void => {
+    nav.pop()
+    openAsk()
+  }
+  if (kind === 'call') {
+    askOffer(`Call ${draft.name}?`, 'Your phone places the call.', 'Confirm', async () => {
+      await dialPerson(draft.id)
+      Toast.show(`Calling ${draft.name}`)
+      collapse()
+    }, again)
+  } else if (kind === 'done') {
+    askOffer('Mark this done?', draft.name, 'Confirm', async () => {
+      await taskDone(draft.id)
+      Toast.show('Marked done')
+      dropTask(draft.id)
+      collapse()
+      void refresh()
+    }, again)
+  } else if (kind === 'add') {
+    askOffer('Add this to your list?', draft.text, 'Confirm', async () => {
+      await taskAdd(draft.text)
+      Toast.show('Added')
+      collapse()
+      void refresh()
+    }, again)
+  } else if (kind === 'reply') {
+    askOffer(`Reply to ${draft.name}?`, draft.text, 'Send', async () => {
+      await sendReply(draft.id, draft.text)
+      Toast.show(`Sent to ${draft.name}`)
+      markAnswered(draft.id)
+      collapse()
+      void refresh()
+    }, () => redoDraft(draft))
+  } else {
+    askOffer(`Text ${draft.name}?`, draft.text, 'Send', async () => {
+      await textPerson(draft.id, draft.text)
+      Toast.show(`Sent to ${draft.name}`)
+      collapse()
+    }, () => redoDraft(draft))
+  }
+}
+
+// ---- Notes: short things to keep in front of you, and delete when done -------------
+//
+// Notes live in the phone app. They are added by voice here or by typing there, shown one at a time,
+// and one can be pinned so it stays on the dashboard.
+
+let notes: Note[] = []
+let noteIndex = 0
+let noting = false           // the dictation on screen is a new note
+export const noteTitle = state('Notes')
+export const noteText = state('')
+export const pinLabel = state('Pin')
+
+/** The notes as the phone app has them now. The one on screen stays on screen if it still exists. */
+function takeNotes(next: Note[]): void {
+  if (next === notes) return
+  const on = notes[noteIndex]?.id
+  notes = next
+  const at = notes.findIndex(n => n.id === on)
+  noteIndex = at >= 0 ? at : Math.min(noteIndex, Math.max(0, notes.length - 1))
+  paintNotes()
+}
+
+function pinnedText(): string {
+  return notes.find(n => n.pinned)?.text ?? ''
+}
+
+function paintNotes(): void {
+  if (noteIndex >= notes.length) noteIndex = 0
+  const n = notes[noteIndex]
+  put(noteTitle, notes.length === 0 ? 'Notes' : `Note ${noteIndex + 1} of ${notes.length}${n?.pinned ? '  ·  pinned' : ''}`)
+  put(noteText, n ? clip(n.text, PAGE_CHARS + 20) : 'No notes yet. Press New and say one, or type one in the phone app.')
+  put(pinLabel, n?.pinned ? 'Unpin' : 'Pin')
+}
+
+function openNotes(): void {
+  noteIndex = 0
+  paintNotes()
+  nav.push('notes')
+  enter()
+}
+
+function nextNote(): void {
+  if (notes.length < 2) {
+    Toast.show(notes.length === 0 ? 'No notes yet' : 'That is the only one')
+    return
+  }
+  noteIndex = (noteIndex + 1) % notes.length
+  paintNotes()
+}
+
+/** New: straight to the mic; then the words are shown with Save, Retry and Cancel. */
+function newNote(): void {
+  noting = true
+  asking = false
+  convo = undefined
+  followUp = false
+  target = undefined
+  listenContext = 'New note. Say it now.'
+  nav.push('dictate')
+  enter()
+  void startDictation()
+}
+
+/** Saves the dictated note. If the phone app cannot take it, the words stay up to try again. */
+async function saveDictatedNote(text: string): Promise<void> {
+  if (sending) return
+  sending = true
+  put(dictStatus, 'Saving…')
+  try {
+    await noteAdd(text)
+    if (!noting || route() !== 'dictate') return    // left the screen meanwhile
+    noting = false
+    listenContext = ''
+    void cancelDictation()
+    nav.pop()                                       // back to the notes card, on the new note
+    enter()
+    await refreshAfterChange()
+    noteIndex = 0
+    paintNotes()
+    Toast.show('Note saved')
+  } catch (error) {
+    put(dictStatus, 'Not saved. Save again?')
+    Toast.show(explain(error))
+  } finally {
+    sending = false
+  }
+}
+
+async function togglePin(): Promise<void> {
+  const n = notes[noteIndex]
+  if (!n) {
+    Toast.show('No notes yet')
+    return
+  }
+  try {
+    await notePin(n.id, !n.pinned)
+    Toast.show(n.pinned ? 'Unpinned' : 'Pinned to the dashboard')
+    await refreshAfterChange()
+  } catch (error) {
+    Toast.show(explain(error))
+  }
+}
+
+function askDeleteNote(): void {
+  const n = notes[noteIndex]
+  if (!n) {
+    Toast.show('No notes yet')
+    return
+  }
+  askConfirm('Delete this note?', clip(n.text, PAGE_CHARS), 'Delete', async () => {
+    await noteDelete(n.id)
+    takeNotes(notes.filter(x => x.id !== n.id))
+    nav.pop()                                  // back to the notes card
+    enter()
+    Toast.show('Note deleted')
+  })
+}
+
+// ---- Calendar -----------------------------------------------------------------
+
+function showCalendar(): void {
+  if (!info.full) put(calText, 'Update the DailyHUD phone app to see your calendar.')
+  else if (!info.calendar.allowed) put(calText, 'Open DailyHUD on the phone and tap "Allow calendar".')
+  else put(calText, info.calendar.events.length > 0
+    ? info.calendar.events.slice(0, 4).map(e => clip(e, 44)).join('\n')
+    : 'Nothing on your calendar through tomorrow.')
+}
+
+function openCalendar(): void {
+  showCalendar()
+  nav.push('calendar')
+  enter()
+}
+
+// ---- Phone calls ----------------------------------------------------------------
+
+let skippedCall = ''      // a call already dismissed or handled, so its screen does not come back
+let toldCall = ''
+
+function callId(): string {
+  return `${info.call.who}|${info.call.since}`
+}
+
+/** Shows a ringing call over whatever is up, and clears it when the ringing stops. */
+function watchCall(): void {
+  const here = route()
+  if (!info.call.ringing) {
+    if (here === 'call') {
+      nav.pop()
+      enter()
+    }
+    return
+  }
+  const id = callId()
+  if (here === 'call') {
+    put(callWho, info.call.who)
+    return
+  }
+  if (id === skippedCall) return
+  if (here === 'dictate' || here === 'confirm' || here === 'offer') {   // do not take over a reply in progress
+    // No pop-up message here. This runs from the background check, where the glasses refuse
+    // pop-ups, and that refusal used to stop the rest of the check from reaching the lens.
+    toldCall = id
+    return
+  }
+  put(callWho, info.call.who)
+  nav.push('call')
+  enter()
+}
+
+function leaveCall(): void {
+  skippedCall = callId()
+  if (route() === 'call') {
+    nav.pop()
+    enter()
+  }
+}
+
+async function actOnCall(action: 'answer' | 'decline'): Promise<void> {
+  try {
+    await callAction(action)
+    Toast.show(action === 'answer' ? 'Answered on your phone' : 'Declined')
+  } catch (error) {
+    Toast.show(explain(error))
+  }
+  leaveCall()
+}
+
+/** Back to the clock in the corner. Texts that are still waiting keep the bell lit. */
+export function collapse(): void {
+  void cancelDictation()
+  askRun++
+  thinking = false
+  asking = false
+  noting = false
+  stopFollow()
+  listenContext = ''
+  followUp = false
+  convo = undefined
+  pending = ''
+  target = undefined
+  try {
+    nav.reset('home')
+  } catch {
+    for (let i = 0; i < 8 && route() !== 'home'; i++) { try { nav.pop() } catch { break } }
+  }
+  enter()
+  showHome()
+}
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+export function tick(): void {
+  const d = new Date()
+  const h = d.getHours()
+  const m = d.getMinutes()
+  put(clock, `${h % 12 === 0 ? 12 : h % 12}:${m < 10 ? '0' : ''}${m} ${h < 12 ? 'AM' : 'PM'}  ·  ${DAYS[d.getDay()]} ${MONTHS[d.getMonth()]} ${d.getDate()}`)
+  paintCorner()
+}
+
+// The bell sits at the end of the top line, on the collapsed screen and the dashboard alike. It
+// can be switched off on the phone screen like the other top-line items.
+let bellShown = true
+export const bellLabel = state('Bell: on')
+function paintBell(): void {
+  const show = bellShown && messages.length > 0
+  put(bellOn, show ? 1 : 0)
+  put(bellCount, show ? String(messages.length) : '')
+  put(bellLabel, `Bell: ${bellShown ? 'on' : 'off'}`)
+}
+export async function loadBell(): Promise<void> {
+  bellShown = (await storage.get('bellShown')) !== false
+  paintBell()
+}
+export async function toggleBell(): Promise<void> {
+  bellShown = !bellShown
+  paintBell()
+  await storage.set('bellShown', bellShown)
+}
+
+// A text that has just been answered from the glasses comes off the list at once, without waiting
+// for the phone to catch up. A newer text from the same person still shows.
+const answered = new Map<string, string>()
+const stampOf = (m: Message): string => `${m.when}\n${m.text}`
+function markAnswered(key: string): void {
+  const m = messages.find(x => x.key === key)
+  if (m) answered.set(key, stampOf(m))
+  if (answered.size > 30) answered.delete(answered.keys().next().value as string)
+  messages = messages.filter(x => x.key !== key)
+}
+
+let peekTimer: ReturnType<typeof setTimeout> | undefined
+let tempPeek = ''               // the new-text line, while it is up
+let notice = ''                 // a setup or connection problem to show in the corner
+let known: Set<string> | undefined   // texts already seen, so only new ones pop up
+
+function showHome(): void {
+  paintBell()
+  put(cornerBattery, batteryText())
+  paintCorner()
+  // Under the clock: a new text for a few seconds, else missed calls, else a problem to fix.
+  const n = info.missed.length
+  const missedLine = n > 0 ? `Missed call: ${clip(info.missed[n - 1], 30)}${n > 1 ? ` (+${n - 1})` : ''}` : ''
+  // Otherwise the pinned note stays there, so it is in front of you without opening anything.
+  put(peek, tempPeek || missedLine || notice)   // a pinned note shows on the dashboard only, never here
+}
+
+// ---- The new-text card ---------------------------------------------------------------
+//
+// A new text pops up under the top line. A short one stays long enough to read; a long one scrolls
+// like it does in Texts. A press while it is up opens the mic to answer it. Left alone for five
+// seconds after it has been read, it goes away and the lens is back to the time line.
+
+const CARD_CHARS = 36            // about what fits on one line of the card
+const CARD_AFTER_MS = 5000       // how long it stays once it has been read
+let card: Message | undefined    // the text on the card right now
+let cardMover: ReturnType<typeof setInterval> | undefined
+
+function clearCard(): void {
+  card = undefined
+  tempPeek = ''
+  if (peekTimer) clearTimeout(peekTimer)
+  peekTimer = undefined
+  if (cardMover) clearInterval(cardMover)
+  cardMover = undefined
+}
+
+/** For the phone screen: empty when all is well, else what went wrong putting news on the lens. */
+export const drawStatus = state('')
+
+/** For the phone screen: when the card last went up, so a card that never shows can be traced. */
+export const cardStatus = state('New-text card: none shown yet.')
+
+function showCard(m: Message): void {
+  clearCard()
+  card = m
+  const t = new Date()
+  put(cardStatus, `New-text card: last put up at ${t.getHours() % 12 || 12}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')} for ${clip(m.who, 24)}.`)
+  // The collapsed screen is the one screen that is rebuilt every time the app shrinks back to it,
+  // so the card is plain text there: a long message moves up a line at a time.
+  const lines = paginate(`${m.who}: ${m.text}`, CARD_CHARS)
+  const window = (from: number): string => lines.slice(from, from + 3).join('\n')
+  tempPeek = window(0)
+  const sec = scrollSec() > 0 ? scrollSec() : 3          // reading time per line
+  const done = (): void => {
+    peekTimer = setTimeout(() => { clearCard(); showHome() }, CARD_AFTER_MS)
+  }
+  const up = (): boolean => card === m && route() === 'home'
+  if (lines.length <= 3) {
+    peekTimer = setTimeout(() => { if (up()) done() }, Math.max(3, lines.length * sec) * 1000)
+    return
+  }
+  // Three lines are up first, so it rests three lines' worth, then moves up at the reading speed.
+  let top = 0
+  peekTimer = setTimeout(() => {
+    if (!up()) return
+    cardMover = setInterval(() => {
+      if (!up()) { if (cardMover) clearInterval(cardMover); cardMover = undefined; return }
+      top++
+      tempPeek = window(top)
+      showHome()
+      if (top + 3 >= lines.length) {
+        if (cardMover) clearInterval(cardMover)
+        cardMover = undefined
+        done()
+      }
+    }, sec * 1000)
+  }, 3 * sec * 1000)
+}
+
+/** A press on the collapsed screen: answer the text on the card, or else open the dashboard. */
+function pressHome(): void {
+  const m = card
+  const at = m ? messages.findIndex(x => x.key === m.key) : -1
+  if (at < 0) { openDash(); return }
+  clearCard()
+  showHome()
+  index = at
+  openDictation()
+}
+
+/** A text that was not there a moment ago: put it on the card. */
+function announce(): void {
+  const stamp = (m: Message): string => `${m.key}\n${m.when}\n${m.text}`
+  const now = new Set(messages.map(stamp))
+  const fresh = known ? messages.filter(m => !known!.has(stamp(m))) : []
+  known = now
+  // The text on the card was dealt with on the phone: take the card down.
+  if (card && !messages.some(m => m.key === card!.key)) clearCard()
+  if (fresh.length === 0 || route() !== 'home') return
+  showCard(fresh[0])
+}
+
+export async function loadCrownMode(): Promise<void> {
+  const saved = await storage.get('builtInFocus')
+  applyCrownMode(saved === true)
+}
+
+export async function toggleCrownMode(): Promise<void> {
+  const next = !builtInFocus.get()
+  applyCrownMode(next)
+  await storage.set('builtInFocus', next)
+}
+
+function applyCrownMode(on: boolean): void {
+  builtInFocus.set(on)
+  crownStatus.set(on
+    ? 'Built-in focus mode: turn the crown once to show the highlight.'
+    : 'Highlight mode: this app moves the highlight.')
+  paint()
+}
+
+function back(): void {
+  stopFollow()
+  nav.pop()
+  enter()
+  autoScroll(true)
+}
+
+// ---- Messages ---------------------------------------------------------------
+
+let messages: Message[] = []
+let info: Hub = {
+  access: false, messages: [], full: true,
+  call: { ringing: false, who: '', since: 0, canAnswer: false, canDecline: false },
+  missed: [], battery: { phone: -1, glasses: -1 },
+  today: { state: 'starting', problem: '', due: 0, tasks: [] },
+  calendar: { allowed: false, events: [] },
+  people: { allowed: false, canText: false, canCall: false, list: [] },
+  notes: [],
+}
+let index = 0
+/** Who the words go to: someone who texted (key), or a quick contact for a new text (personId). */
+interface Target { key: string; who: string; personId?: string }
+let target: Target | undefined    // fixed when a reply or a new text is started
+let pending = ''                  // the reply text waiting for "Send?"
+let sending = false
+let confirmShownAt = 0
+
+// A long message is shown a page at a time. Three lines fit on the lens, and 90 characters
+// is a size that fits three lines even with wide letters, so no words get cut off.
+const PAGE_CHARS = 78
+let pages: string[] = ['']
+let page = 0
+let pagedFor = ''
+
+// ---- Auto-scroll ---------------------------------------------------------------
+//
+// A long text or answer moves by itself, like a teleprompter. The pace (seconds per line) and the
+// style are set on the phone screen:
+//   smooth: the whole text glides upward continuously, a couple of pixels at a time
+//   glide:  it slides up one line, rests, slides up the next
+//   lines:  it jumps up one line at a time
+// With the pace set to off, long text is shown a page at a time and the More button turns the page.
+
+const LINE_CHARS = PAGE_CHARS / 3      // one line of the three that fit, when this app breaks the lines
+const WRAP_CHARS = 31                  // about how much the lens fits on a line when it wraps the text itself
+const LINE_PX = 37                     // height of one line of body text
+const TICK_MS = 125                    // smooth style: eight small moves a second
+export const SCROLL_MAX = 16           // slider steps of half a second: 0 is off, 16 is 8 s per line
+export const scrollSteps = state(8)    // 4 seconds per line to start with
+export const scrollLabel = state('')
+export type ScrollStyle = 'smooth' | 'glide' | 'lines'
+let scrollStyle: ScrollStyle = 'smooth'
+export const styleLabel = state('')
+/** The moving text areas on the glasses: one for texts, one for answers. */
+export const inboxScroller: ScrollController = scrollController()
+export const answerScroller: ScrollController = scrollController()
+/** And one for your own words, when you check a long message before sending it. */
+export const dictScroller: ScrollController = scrollController()
+let scrollTimer: ReturnType<typeof setTimeout> | undefined
+let mover: ReturnType<typeof setInterval> | undefined
+let scrolled = 0                       // how far the text on screen has moved up, in pixels
+let scrollEnd = 0                      // and how far it has to go
+
+function scrollSec(): number {
+  return scrollSteps.get() / 2
+}
+
+/** True when the lens holds the whole text and it is moved, not swapped a screenful at a time. */
+function flowing(): boolean {
+  return scrollSec() > 0 && scrollStyle !== 'lines'
+}
+
+function paintScroll(): void {
+  const sec = scrollSec()
+  put(scrollLabel, sec > 0 ? `Auto-scroll: ${sec.toFixed(1)} seconds per line` : 'Auto-scroll: off (More turns the page)')
+  put(styleLabel, scrollStyle === 'smooth' ? 'Scroll style: smooth (keeps moving)'
+    : scrollStyle === 'glide' ? 'Scroll style: glide (slides a line, rests)'
+    : 'Scroll style: lines (jumps a line at a time)')
+}
+paintScroll()
+
+/** Sets the pace. `save` is false while the slider is still being dragged. */
+export function setScroll(value: number, save = true): void {
+  put(scrollSteps, Math.max(0, Math.min(SCROLL_MAX, Math.round(Number(value) || 0))))
+  paintScroll()
+  relayout()
+  if (save) void storage.set('scrollSteps', scrollSteps.get()).catch(() => undefined)
+}
+
+export function nudgeScroll(step: 1 | -1): void {
+  setScroll(scrollSteps.get() + step)
+}
+
+export function setScrollStyle(style: ScrollStyle): void {
+  scrollStyle = style
+  paintScroll()
+  relayout()
+}
+
+/** The phone-page button: steps through the three styles. */
+export async function toggleScrollStyle(): Promise<void> {
+  setScrollStyle(scrollStyle === 'smooth' ? 'glide' : scrollStyle === 'glide' ? 'lines' : 'smooth')
+  await storage.set('scrollStyle', scrollStyle)
+}
+
+export async function loadScroll(): Promise<void> {
+  const saved = await storage.get('scrollSteps')
+  if (typeof saved === 'number') setScroll(saved, false)
+  const style = await storage.get('scrollStyle')
+  if (style === 'smooth' || style === 'glide' || style === 'lines') setScrollStyle(style)
+}
+
+/** A setting changed: lay out whatever long text is on screen again, from its start. */
+function relayout(): void {
+  pagedFor = ''
+  const here = route()
+  if (here === 'inbox') {
+    showInbox()
+    autoScroll(true)
+  } else if (here === 'answer' && !thinking && ansFull) showAnswer(ansHead, ansFull)
+}
+
+/** What to show: the whole text (it is moved), three-line windows (they are swapped), or pages. */
+function screens(text: string): string[] {
+  if (scrollSec() <= 0) return paginate(text)
+  if (flowing()) return [text.replace(/\s+/g, ' ').trim()]
+  const lines = paginate(text, LINE_CHARS)
+  const out: string[] = []
+  for (let i = 0; i === 0 || i + 3 <= lines.length; i++) out.push(lines.slice(i, i + 3).join('\n'))
+  return out
+}
+
+function stopScroll(): void {
+  if (scrollTimer) clearTimeout(scrollTimer)
+  scrollTimer = undefined
+  if (mover) clearInterval(mover)
+  mover = undefined
+}
+
+/** A scroll command that is refused (the screen is not up yet, say) is simply skipped. */
+function nudge(move: () => void): void {
+  try { move() } catch { /* not attached right now */ }
+}
+
+/** Starts or continues the scrolling of whatever long text is on screen. */
+function autoScroll(fresh = false): void {
+  stopScroll()
+  const sec = scrollSec()
+  const here = route()
+  if (here !== 'inbox' && here !== 'answer') return
+  const box = here === 'inbox' ? inboxScroller : answerScroller
+  if (fresh || !flowing()) {
+    scrolled = 0
+    nudge(() => box.scrollTo(0))
+  }
+  if (sec <= 0 || (here === 'answer' && thinking)) return
+
+  if (flowing()) {
+    const text = here === 'inbox' ? pages[0] ?? '' : ansPages[0] ?? ''
+    scrollEnd = Math.max(0, paginate(text, WRAP_CHARS).length - 3) * LINE_PX
+    if (scrolled >= scrollEnd) return
+    const still = (): boolean => route() === here && !(here === 'answer' && thinking)
+    const finish = (): void => {
+      stopScroll()
+      nudge(() => box.scrollToEnd({ animated: true }))     // the line estimate may be a little short
+    }
+    // A fresh screen holds three unread lines, so it rests three lines' worth before moving.
+    scrollTimer = setTimeout(() => {
+      scrollTimer = undefined
+      if (!still()) return
+      let ticks = 0
+      if (scrollStyle === 'smooth') {
+        const step = LINE_PX * TICK_MS / (sec * 1000)
+        mover = setInterval(() => {
+          if (!still()) { stopScroll(); return }
+          scrolled += step
+          nudge(() => box.scrollBy(step))
+          if (++ticks % 8 === 0) awake()                  // reading is not idling
+          if (scrolled >= scrollEnd) finish()
+        }, TICK_MS)
+      } else {
+        mover = setInterval(() => {
+          if (!still()) { stopScroll(); return }
+          scrolled += LINE_PX
+          nudge(() => box.scrollBy(LINE_PX, { animated: true }))
+          awake()
+          if (scrolled >= scrollEnd) finish()
+        }, sec * 1000)
+      }
+    }, (fresh ? 3 : 0.5) * sec * 1000)
+    return
+  }
+
+  const more = here === 'inbox' ? page < pages.length - 1 : ansPage < ansPages.length - 1
+  if (!more) return
+  scrollTimer = setTimeout(() => {
+    scrollTimer = undefined
+    const now = route()
+    if (now === 'inbox' && page < pages.length - 1) {
+      page++
+      showInbox()
+    } else if (now === 'answer' && !thinking && ansPage < ansPages.length - 1) {
+      ansPage++
+      paintAnswer()
+    } else return
+    awake()                            // reading is not idling: do not shrink to the corner mid-message
+    autoScroll()
+  }, (fresh ? 3 : 1) * sec * 1000)
+}
+
+/** The More button while text is flowing: jump two lines ahead. False when already at the end. */
+function skipAhead(): boolean {
+  if (!flowing() || scrolled >= scrollEnd) return false
+  const here = route()
+  const box = here === 'inbox' ? inboxScroller : answerScroller
+  scrolled += 2 * LINE_PX
+  nudge(() => box.scrollBy(2 * LINE_PX, { animated: true }))
+  return true
+}
+
+function paginate(text: string, size = PAGE_CHARS): string[] {
+  const words = text.replace(/\s+/g, ' ').trim().split(' ')
+  const out: string[] = []
+  let line = ''
+  for (let word of words) {
+    while (word.length > size) {            // a long link: break it across pages
+      const room = size - (line ? line.length + 1 : 0)
+      if (room < 10) { out.push(line); line = ''; continue }
+      line = line ? `${line} ${word.slice(0, room)}` : word.slice(0, room)
+      word = word.slice(room)
+      out.push(line)
+      line = ''
+    }
+    if (!line) line = word
+    else if (line.length + 1 + word.length <= size) line += ` ${word}`
+    else { out.push(line); line = word }
+  }
+  if (line || out.length === 0) out.push(line)
+  return out
+}
+
+function clearPaging(): void {
+  pagedFor = ''
+  pages = ['']
+  page = 0
+  put(nextLabel, 'Next')
+}
+
+function showInbox(): void {
+  if (messages.length === 0) {
+    clearPaging()
+    put(inboxTitle, 'No messages')
+    put(inboxText, 'New texts show up here while their notification is on your phone.')
+    return
+  }
+  if (index >= messages.length) index = 0
+  const m = messages[index]
+  const id = `${m.key}\n${m.text}`
+  if (id !== pagedFor) {                          // a different or changed message: back to page 1
+    pagedFor = id
+    pages = screens(m.text)
+    page = 0
+    if (route() === 'inbox') autoScroll(true)
+  }
+  let title = m.who
+  if (messages.length > 1) title += `  (${index + 1} of ${messages.length})`
+  if (pages.length > 1 && scrollSec() <= 0) title += `  ·  page ${page + 1}/${pages.length}`
+  put(inboxTitle, title)
+  put(inboxText, pages[page])
+  if (page < pages.length - 1) put(nextLabel, 'More')
+  else if (messages.length > 1) put(nextLabel, 'Next')
+  else put(nextLabel, pages.length > 1 ? 'Top' : 'Next')
+}
+
+let refreshing = false
+let misses = 0              // checks in a row that failed
+
+let checking: Promise<void> | undefined
+export async function refresh(): Promise<void> {
+  if (refreshing) return    // the last check is still out: do not stack another on top of it
+  refreshing = true
+  checking = refreshOnce()
+  try { await checking } finally { refreshing = false; checking = undefined }
+}
+
+/** A check that is sure to be newer than now: it lets any check already out finish, then asks again. */
+export async function refreshAfterChange(): Promise<void> {
+  if (checking) { try { await checking } catch { /* that one failed; ask again anyway */ } }
+  await refresh()
+}
+
+async function refreshOnce(): Promise<void> {
+  const selectedKey = messages[index]?.key
+  const wasNewest = index === 0
+  try {
+    const result = await hub()
+    info = result
+    misses = 0
+    messages = result.messages.filter(m => answered.get(m.key) !== stampOf(m))
+    if (wasNewest) index = 0
+    else {
+      const again = messages.findIndex(m => m.key === selectedKey)
+      index = again >= 0 ? again : 0
+    }
+    put(linkStatus, result.access ? 'Linked to the phone app.' : 'Linked, but the phone app needs notification access.')
+    if (!result.access && messages.length === 0) {
+      clearPaging()
+      put(inboxTitle, 'Almost there')
+      put(inboxText, 'Open DailyHUD on the phone and turn on notification access.')
+      notice = 'Phone app needs notification access.'
+    } else {
+      showInbox()
+      notice = ''
+    }
+    // Putting the news on the lens is kept apart from talking to the phone: a hiccup in one step
+    // here must not be reported as a lost link, and must not stop the steps after it.
+    const steps: Array<() => void> = [
+      () => takeNotes(result.notes),
+      announce,
+      watchCall,
+      () => {
+        const here = route()
+        if (here === 'dash') showDash()
+        else if (here === 'today') showToday()
+        else if (here === 'calendar') showCalendar()
+        else if (here === 'people') showPeople()
+        // The last text was handled somewhere else (on the phone, say): back to the dashboard.
+        else if (here === 'inbox' && messages.length === 0) back()
+      },
+    ]
+    let trouble = ''
+    for (const step of steps) {
+      try { step() } catch (error) { trouble = String((error as Error)?.message ?? error) }
+    }
+    put(drawStatus, trouble ? `Screen update problem: ${clip(trouble, 80)}` : '')
+  } catch (error) {
+    const why = explain(error)
+    put(linkStatus, why)
+    // One slow or dropped check is normal. Only call it a problem after three in a row.
+    if (++misses < 3) return
+    messages = []
+    clearPaging()
+    put(inboxTitle, 'Not connected')
+    put(inboxText, why)
+    notice = clip(why, 80)
+    if (route() === 'dash') put(dashText, notice)
+  }
+  showHome()
+}
+
+/** The third button: the next page of a long message, then the next message. */
+function nextMessage(): void {
+  if (messages.length === 0) return
+  if (skipAhead()) return
+  if (page < pages.length - 1) page++
+  else if (messages.length > 1) index = (index + 1) % messages.length
+  else if (pages.length > 1) page = 0
+  else {
+    Toast.show('No other messages')
+    return
+  }
+  showInbox()
+  autoScroll(page === 0)
+}
+
+/** Ignore: off the glasses list, still unread on the phone. */
+async function ignoreCurrent(): Promise<void> {
+  const m = messages[index]
+  if (!m) {
+    Toast.show('No message to ignore')
+    return
+  }
+  try {
+    await ignoreMessage(m.key)
+    Toast.show('Ignored. Still unread on your phone.')
+    index = 0
+    await refresh()
+    if (route() === 'inbox') enter()
+  } catch (error) {
+    Toast.show(explain(error))
+  }
+}
+
+/** Fixes who the reply goes to. Returns false when there is no message on screen. */
+function aim(): boolean {
+  const m = messages[index]
+  if (!m) {
+    Toast.show('No message to reply to')
+    return false
+  }
+  target = m
+  return true
+}
+
+function who(): string {
+  return target?.who ?? '?'
+}
+
+/** The start of the dictation status line: who the words are for. */
+function toWhom(): string {
+  return asking ? 'Ask Claude' : `To ${who()}`
+}
+
+// ---- Quick replies: one at a time, Use / Next / Back --------------------------
+
+let canned = 0
+
+function showCanned(): void {
+  replyTitle.set(`Quick reply to ${who()}  (${canned + 1} of ${CANNED.length})`)
+  replyText.set(CANNED[canned])
+}
+
+function openQuick(): void {
+  if (!aim()) return
+  canned = 0
+  showCanned()
+  nav.push('reply')
+  enter()
+}
+
+function nextCanned(): void {
+  canned = (canned + 1) % CANNED.length
+  showCanned()
+}
+
+function useCanned(): void {
+  askToSend(CANNED[canned])
+}
+
+// ---- Send? ------------------------------------------------------------------
+
+let onYes: (() => Promise<void>) | undefined
+
+/** The "are you sure" screen. The first button does it; turn the crown to reach Cancel. */
+function askConfirm(title: string, text: string, yes: string, action: () => Promise<void>): void {
+  onYes = action
+  confirmShownAt = Date.now()
+  put(confirmTitle, title)
+  put(confirmText, text)
+  put(confirmYes, yes)
+  nav.push('confirm')
+  enter()
+}
+
+function askToSend(text: string): void {
+  const to = target
+  if (!to) return
+  pending = text
+  askConfirm(`Send to ${to.who}?`, text, 'Send', async () => {
+    await sendReply(to.key, text)
+    Toast.show(`Sent to ${to.who}`)
+    markAnswered(to.key)
+    pending = ''
+    target = undefined
+    collapse()
+    void refresh()
+  })
+}
+
+async function confirmGo(): Promise<void> {
+  if (sending || !onYes) return
+  // The first button acts on one press, so ignore a press that lands as the screen appears.
+  if (Date.now() - confirmShownAt < 700) return
+  stopFollow()
+  sending = true
+  const title = confirmTitle.get()
+  put(confirmTitle, 'Working…')
+  try {
+    await onYes()
+  } catch (error) {
+    put(confirmTitle, title)
+    Toast.show(explain(error))
+  } finally {
+    sending = false
+  }
+}
+
+// ---- Dictation --------------------------------------------------------------
+//
+// The glasses' speech service ends a session as soon as you pause, and has no setting for that.
+// So this keeps listening across pauses: when a session ends, its words are kept and a new
+// session starts right away. Listening stops after PAUSE_MS of real silence, or on a press. While it listens the lens
+// shows only a slow moving bar and a word count, never the words: you read them once you are done.
+
+const PAUSE_MS = 5000         // five quiet seconds after you have said something ends listening
+const FIRST_WAIT_MS = 10000   // time allowed to start talking
+const MAX_LISTEN_MS = 120000  // and it never listens longer than two minutes
+const MAX_FAILS = 12          // tries in a row, about five seconds, before giving up on the mic
+
+const segments = new Map<string, { revision: number; text: string }>()
+let kept = ''                 // words from sessions that already ended
+let sessionId: string | undefined
+let starting = false
+let listening = false
+let rolling = false
+let fails = 0
+let run_ = 0                  // changes whenever listening is started or stopped
+let silence: ReturnType<typeof setTimeout> | undefined
+
+function heardNow(): string {
+  return [...segments.values()].map(s => s.text).join(' ').trim()
+}
+
+function allText(): string {
+  return `${kept} ${heardNow()}`.trim()
+}
+
+// While you talk, the lens is redrawn only once a second. Every redraw goes over the same
+// Bluetooth link as the mic's audio, and a busy link is when audio gets dropped.
+let redraw: ReturnType<typeof setTimeout> | undefined
+let reviewAt = 0
+
+/** Listening: the moving bar and a word count. Done listening: the words, to check before sending. */
+let revTimer: ReturnType<typeof setTimeout> | undefined
+let revMover: ReturnType<typeof setInterval> | undefined
+
+function stopReviewScroll(): void {
+  if (revTimer) clearTimeout(revTimer)
+  revTimer = undefined
+  if (revMover) clearInterval(revMover)
+  revMover = undefined
+}
+
+/** A long message being checked: it starts at the top and moves up at the reading speed, like a text does. */
+function reviewScroll(text: string): void {
+  stopReviewScroll()
+  nudge(() => dictScroller.scrollTo(0))
+  const sec = scrollSec()
+  const end = Math.max(0, paginate(text, WRAP_CHARS).length - 3) * LINE_PX
+  if (end <= 0 || sec <= 0) return
+  const still = (): boolean => route() === 'dictate' && !listening && !transcribing && dictText.get() === text
+  let moved = 0
+  // Three unread lines are up first, so it rests three lines' worth before moving.
+  revTimer = setTimeout(() => {
+    revTimer = undefined
+    if (!still()) return
+    const step = LINE_PX * TICK_MS / (sec * 1000)
+    let ticks = 0
+    revMover = setInterval(() => {
+      if (!still()) { stopReviewScroll(); return }
+      moved += step
+      nudge(() => dictScroller.scrollBy(step))
+      if (++ticks % 8 === 0) awake()                    // reading is not idling
+      if (moved >= end) {
+        stopReviewScroll()
+        nudge(() => dictScroller.scrollToEnd({ animated: true }))
+      }
+    }, TICK_MS)
+  }, 3 * sec * 1000)
+}
+
+function showDictation(): void {
+  if (redraw) clearTimeout(redraw)
+  redraw = undefined
+  stopReviewScroll()
+  const text = allText()
+  if (listening) {
+    nudge(() => dictScroller.scrollTo(0))
+    // Nothing moves while the mic is open: the lens is drawn once and then left alone, so the
+    // Bluetooth link carries only your voice.
+    if (listenContext) {
+      // Answering Claude, or redoing a message: what you are answering stays up while you talk.
+      put(dictStatus, cued ? 'Speak now. 5 quiet seconds ends it.' : 'Get ready…')
+      put(dictText, clip(listenContext, PAGE_CHARS + 15))
+    } else put(dictText, cued ? 'Speak now.\nStops after 5 quiet seconds, or press.' : 'Get ready…')
+    return
+  }
+  // Three lines fit. A longer message is shown whole, from the top, and scrolls like an incoming
+  // text. With scrolling switched off (or set to pages) it shows its end instead.
+  const whole = text.replace(/\s+/g, ' ').trim()
+  if (flowing() && paginate(whole, WRAP_CHARS).length > 3) {
+    dictText.set(whole)
+    reviewScroll(whole)
+    return
+  }
+  nudge(() => dictScroller.scrollTo(0))
+  dictText.set(text.length > PAGE_CHARS ? `…${text.slice(text.length - PAGE_CHARS + 1)}` : text || '…')
+}
+
+/** Listening is over: show the words with Send (or Ask) as the first button. */
+function review(problem = ''): void {
+  reviewAt = Date.now()
+  put(useLabel, noting ? 'Save' : asking ? 'Confirm' : 'Send')
+  showDictation()
+  if (!allText()) {
+    dictStatus.set(problem || 'Nothing heard. Try Retry.')
+    return
+  }
+  dictStatus.set(noting ? 'Save this note?' : asking ? 'You said this. Is it right?' : `To ${who()}: send this?`)
+}
+
+/** The fuller of the service's final text and the words seen live: a blank or cut-short final loses nothing. */
+function best(final: string | undefined): string {
+  const live = heardNow()
+  const done = (final ?? '').trim()
+  return done.length >= live.length ? done : live
+}
+
+function keep(text: string): void {
+  const t = text.trim()
+  if (t) kept = `${kept} ${t}`.trim()
+  segments.clear()
+}
+
+let listenStart = 0
+
+/** Restarts the quiet-time count. Called when listening starts and every time words arrive. */
+function armSilence(): void {
+  if (silence) clearTimeout(silence)
+  const left = MAX_LISTEN_MS - (Date.now() - listenStart)
+  silence = setTimeout(() => { void quietEnd() }, Math.max(0, Math.min(allText() ? PAUSE_MS : FIRST_WAIT_MS, left)))
+}
+
+/** It went quiet: show the words. A question goes straight to Claude; a text still waits for Send. */
+async function quietEnd(): Promise<void> {
+  if (!listening) return
+  // It went quiet: show the words with Confirm, Retry and Cancel. Nothing goes anywhere until Confirm.
+  await endListening()
+}
+
+const over = new Set<string>()   // sessions already finished; late events from them are ignored
+
+function retire(id: string | undefined): void {
+  if (id) over.add(id)
+}
+
+function mine(id: string): boolean {
+  if (over.has(id)) return false
+  if (!sessionId && starting) sessionId = id     // events can arrive before start() returns
+  return id === sessionId
+}
+
+// ---- Mic log -------------------------------------------------------------------
+//
+// A plain record of what the speech service sent during the last dictation, shown on the phone
+// screen. It is how a dropped word gets traced: either the service never sent it, or this app lost it.
+
+export const micLog = state('No dictation yet.')
+let logLines: string[] = []
+let logStart = 0
+
+function note(line: string): void {
+  if (!logStart) return
+  logLines.push(`+${((Date.now() - logStart) / 1000).toFixed(1)}s ${line}`)
+  if (logLines.length > 60) logLines = logLines.slice(-60)
+}
+
+function showLog(final: string): void {
+  micLog.set([...logLines, `RESULT: "${final}"`].join('\n'))
+}
+
+let wired = false
+function wire(): void {
+  if (wired) return
+  wired = true
+  speechRecognition.onResult(result => {
+    if (!listening || !mine(result.sessionId)) {
+      note(`ignored ${result.sessionId.slice(-4)}/${result.segmentId} "${result.text}"`)
+      return
+    }
+    note(`${result.sessionId.slice(-4)}/${result.segmentId} r${result.revision}${result.isFinal ? ' final' : ''} "${result.text}"`)
+    const prev = segments.get(result.segmentId)
+    if (prev && prev.revision > result.revision) return
+    segments.set(result.segmentId, { revision: result.revision, text: result.text })
+    fails = 0                                    // words are arriving: the mic is healthy
+    armSilence()
+  })
+  speechRecognition.onState(session => {
+    if (!listening || !mine(session.sessionId)) return
+    note(`session ${session.sessionId.slice(-4)} ${session.state}`)
+    if (session.state === 'completed') void rollOver()
+  })
+  speechRecognition.onError(error => {
+    if (!listening || !mine(error.sessionId)) return
+    note(`error ${String((error as { code?: unknown }).code ?? '')} ${String((error as { message?: unknown }).message ?? '')}`)
+    void recover()
+  })
+}
+
+async function beginSession(my: number): Promise<void> {
+  starting = true
+  const asked = Date.now()
+  try {
+    const session = await speechRecognition.start({ source: micMode === 'phone' ? 'phone' : 'glasses', language: 'en-US' })
+    if (my !== run_) {                           // stopped while the mic was starting
+      void speechRecognition.cancel(session.sessionId).catch(() => undefined)
+      return
+    }
+    sessionId = session.sessionId
+    put(dictStatus, `${toWhom()}: listening…`)
+    note(`${micMode === 'phone' ? 'phone' : 'glasses'} mic open (${Date.now() - asked} ms to start)`)
+    if (!cued) {
+      cued = true
+      showDictation()
+    }
+  } catch {
+    if (my !== run_) return
+    fails++
+    note(`mic refused to start (try ${fails})`)
+    if (fails < MAX_FAILS) {
+      setTimeout(() => { if (my === run_) void beginSession(my) }, 400)
+    } else {
+      listening = false
+      if (silence) clearTimeout(silence)
+      keep(heardNow())
+      review('Mic would not start. Try Retry.')
+    }
+  } finally {
+    starting = false
+  }
+}
+
+/** The speech service ended a session (a pause, or its time limit). Keep the words, keep listening. */
+async function rollOver(): Promise<void> {
+  const id = sessionId
+  if (!id || rolling) return
+  rolling = true
+  const my = run_
+  try {
+    // Close out the old session, then open the next one. (Opening the next one while the old one
+    // was still closing made the mic refuse to start, and listening stopped on its own.)
+    const live = heardNow()
+    const before = kept
+    kept = `${before} ${live}`.trim()             // safe at once, in case listening is stopped meanwhile
+    segments.clear()
+    retire(id)
+    sessionId = undefined
+    let done = ''
+    try {
+      // A close that hangs must not leave the mic shut: stop waiting for it after a second.
+      const final = await Promise.race([speechRecognition.finish(id), pause(1000).then(() => undefined)])
+      done = (final?.text ?? '').trim()
+    } catch { /* the live words stand */ }
+    note(`closed: final "${done}" / live "${live}"`)
+    if (my !== run_) return
+    if (done.length > live.length) kept = `${before} ${done}`.trim()
+    await beginSession(my)
+  } finally {
+    rolling = false
+  }
+}
+
+/** The mic dropped out mid-session ("audio discontinuity"). Keep the words and reconnect. */
+async function recover(): Promise<void> {
+  const id = sessionId
+  const my = run_
+  keep(heardNow())
+  sessionId = undefined
+  retire(id)
+  // Let the broken session finish closing (briefly) so the new one is not refused.
+  if (id) await Promise.race([speechRecognition.cancel(id).catch(() => undefined), pause(400)])
+  if (my !== run_) return
+  fails++
+  if (fails >= MAX_FAILS) {
+    listening = false
+    if (silence) clearTimeout(silence)
+    review('Mic cut out. Try Retry.')
+    return
+  }
+  put(dictStatus, `${toWhom()}: listening…`)
+  await beginSession(my)
+}
+
+// The lens says "Get ready…" until the mic is really open, then "Speak now." After that nothing on
+// the lens changes until listening is over. (Holding the mic back until the screen had settled was
+// tried and did not stop the mic dropping out, so it opens at once again.)
+export const timing = { settleMs: 0, flushMs: 0 }
+let cued = false
+
+// How your words are picked up.
+//   record:  the glasses' raw mic stream is recorded, its tiny breaks are filled in, and the phone
+//            transcribes the recording when you finish. This is the default.
+//   glasses: the glasses' own speech service, live. It cancels at every tiny break in the audio.
+//   phone:   the same speech service, listening through the phone's own microphone.
+export type MicMode = 'record' | 'glasses' | 'phone'
+let micMode: MicMode = 'record'
+export const micLabel = state('')
+
+function paintMic(): void {
+  put(micLabel, micMode === 'record' ? 'Microphone: glasses, recorded then transcribed (new)'
+    : micMode === 'glasses' ? 'Microphone: glasses, RayNeo live speech (old)'
+    : 'Microphone: phone (keep the phone close)')
+}
+paintMic()
+
+export function setMicMode(mode: MicMode): void {
+  micMode = mode
+  paintMic()
+}
+
+export async function loadMic(): Promise<void> {
+  const saved = await storage.get('micMode')
+  setMicMode(saved === 'glasses' || saved === 'phone' ? saved : 'record')
+}
+
+/** The phone-page button: steps through the three ways of listening. */
+export async function toggleMic(): Promise<void> {
+  setMicMode(micMode === 'record' ? 'glasses' : micMode === 'glasses' ? 'phone' : 'record')
+  await storage.set('micMode', micMode)
+}
+
+// ---- Recorded listening ----------------------------------------------------------
+
+const NO_VOICE_MS = 15000        // if no speech is ever picked out, stop anyway after this long
+const FOLLOW_WAIT_MS = 8000      // a mic that opened by itself closes if nothing is said in this long
+let rec: Recording | undefined
+let recMode = false              // the dictation on screen is a recording, not live speech
+let transcribing = false         // the recording is with the phone, being turned into words
+let quietTimer: ReturnType<typeof setInterval> | undefined
+
+function stopQuietWatch(): void {
+  if (quietTimer) clearInterval(quietTimer)
+  quietTimer = undefined
+}
+
+async function beginRecording(my: number): Promise<void> {
+  try {
+    const r = await startRecording(() => {
+      if (my !== run_ || cued) return
+      cued = true
+      listenStart = Date.now()
+      note('first sound arrived')
+      showDictation()
+    }, note)
+    if (my !== run_) {                           // stopped while the mic was starting
+      void r.cancel()
+      return
+    }
+    rec = r
+    stopQuietWatch()
+    // Checked four times a second, with nothing drawn: five quiet seconds after speech ends it.
+    quietTimer = setInterval(() => {
+      if (my !== run_ || !listening || !rec) { stopQuietWatch(); return }
+      const now = Date.now()
+      if (followUp && cued && !rec.voiced() && now - listenStart > FOLLOW_WAIT_MS) {
+        // The mic opened by itself and nothing was said: close it and go back to the answer.
+        void cancelDictation()
+        followUp = false
+        listenContext = ''
+        back()
+        return
+      }
+      const done = now - listenStart > MAX_LISTEN_MS ||
+        (rec.voiced() ? now - rec.lastVoiceAt() > PAUSE_MS : now - listenStart > NO_VOICE_MS)
+      if (done) void quietEnd()
+    }, 250)
+  } catch (error) {
+    if (my !== run_) return
+    listening = false
+    recMode = false
+    const why = String((error as Error)?.message ?? error)
+    note(`could not record: ${why}`)
+    showLog('')
+    review('Mic would not start. Try Retry.')
+    put(dictText, clip(why, PAGE_CHARS))
+  }
+}
+
+/** Stops a recording and gets its words from the phone. */
+async function endRecording(): Promise<void> {
+  const r = rec
+  rec = undefined
+  recMode = false
+  stopQuietWatch()
+  const my = run_
+  if (!r) {
+    note('stopped before the mic opened')
+    showLog('')
+    review()
+    return
+  }
+  transcribing = true
+  put(useLabel, 'Wait')
+  put(dictStatus, `${toWhom()}: working out your words…`)
+  put(dictText, 'One moment…')
+  let problem = ''
+  try {
+    kept = (await r.finish()).trim()
+  } catch (error) {
+    problem = String((error as Error)?.message ?? error)
+    kept = ''
+  }
+  transcribing = false
+  if (my !== run_) return                        // closed or restarted meanwhile
+  showLog(kept)
+  listenContext = ''
+  followUp = false
+  if (convo && kept && !problem) {
+    // A message redone by voice: show it and listen for "send" again.
+    const again: Draft = { ...convo, text: kept }
+    convo = undefined
+    kept = ''
+    nav.pop()                                    // leave the listening screen
+    offerDraft(again)
+    return
+  }
+  convo = undefined
+  review(problem ? 'Could not get your words. Try Retry.' : '')
+  if (problem) put(dictText, clip(problem, PAGE_CHARS))
+}
+
+async function startDictation(): Promise<void> {
+  wire()
+  const old = sessionId
+  run_++
+  retire(old)
+  if (old) void speechRecognition.cancel(old).catch(() => undefined)
+  sessionId = undefined
+  segments.clear()
+  kept = ''
+  fails = 0
+  listening = true
+  logLines = []
+  logStart = Date.now()
+  cued = false
+  put(useLabel, 'Done')
+  put(dictStatus, `${toWhom()}: listening…`)
+  showDictation()
+  listenStart = Date.now()
+  if (rec) void rec.cancel()
+  rec = undefined
+  transcribing = false
+  stopQuietWatch()
+  recMode = micMode === 'record'
+  if (recMode) {
+    note('recording the glasses mic')
+    return beginRecording(run_)
+  }
+  armSilence()
+  const my = run_
+  if (timing.settleMs > 0) await pause(timing.settleMs)
+  if (my !== run_) return
+  if (timing.flushMs > 0) await pause(timing.flushMs)
+  if (my !== run_) return
+  listenStart = Date.now()                       // the quiet count starts when the mic really opens
+  armSilence()
+  return beginSession(my)
+}
+
+/** Stops listening and keeps everything heard so far. */
+async function endListening(): Promise<void> {
+  if (!listening) return
+  listening = false
+  run_++
+  if (silence) clearTimeout(silence)
+  if (recMode) {
+    await endRecording()
+    return
+  }
+  const id = sessionId
+  sessionId = undefined
+  retire(id)
+  if (id) {
+    const live = heardNow()
+    try {
+      // Closing a session that heard nothing can hang for many seconds. Do not wait on it:
+      // the words already received stand, and the session is dropped.
+      const final = await Promise.race([speechRecognition.finish(id), pause(live ? 1500 : 400).then(() => undefined)])
+      if (!final) void speechRecognition.cancel(id).catch(() => undefined)
+      note(final ? `stopped: final "${final.text ?? ''}" / live "${live}"` : `stopped: close timed out / live "${live}"`)
+      keep(best(final?.text))
+    } catch {
+      note(`stopped: no final / live "${live}"`)
+      keep(heardNow())
+    }
+  } else {
+    note('stopped while the mic was between sessions')
+    keep(heardNow())
+  }
+  showLog(kept)
+  review()
+}
+
+/** Stops listening and throws away what was heard. */
+export async function cancelDictation(): Promise<void> {
+  listening = false
+  run_++
+  if (silence) clearTimeout(silence)
+  stopQuietWatch()
+  if (rec) void rec.cancel()
+  rec = undefined
+  recMode = false
+  transcribing = false
+  const id = sessionId
+  sessionId = undefined
+  retire(id)
+  segments.clear()
+  kept = ''
+  if (redraw) clearTimeout(redraw)
+  redraw = undefined
+  if (id) {
+    try { await speechRecognition.cancel(id) } catch { /* already over */ }
+  }
+}
+
+/** The main action: straight to dictation for the message on screen. */
+function openDictation(): void {
+  if (!aim()) return
+  noting = false
+  asking = false
+  listenContext = ''
+  followUp = false
+  convo = undefined
+  nav.push('dictate')
+  enter()
+  void startDictation()
+}
+
+/** The first button while dictating. Listening: Done, which shows the words. After that: Send (or Ask). */
+async function useDictation(): Promise<void> {
+  if (listening) {
+    await endListening()
+    return
+  }
+  if (transcribing) {
+    Toast.show('Still working out your words…')
+    return
+  }
+  if (!kept) {
+    Toast.show('Nothing heard. Try Retry.')
+    return
+  }
+  // The same button was just pressed to stop listening: ignore a press that lands as the words appear.
+  if (Date.now() - reviewAt < 700) return
+  if (noting) void saveDictatedNote(kept)
+  else if (asking) void submitAsk(kept)
+  else void sendDictated(kept)
+}
+
+/** Sends the dictated reply. Reading it on the screen before pressing Send is the "are you sure". */
+async function sendDictated(text: string): Promise<void> {
+  const to = target
+  if (!to || sending) return
+  sending = true
+  dictStatus.set(`Sending to ${to.who}…`)
+  try {
+    if (to.personId) await textPerson(to.personId, text)
+    else await sendReply(to.key, text)
+    Toast.show(`Sent to ${to.who}`)
+    if (!to.personId) markAnswered(to.key)
+    pending = ''
+    target = undefined
+    collapse()
+    void refresh()
+  } catch (error) {
+    dictStatus.set(`To ${to.who}: not sent. Send again?`)
+    Toast.show(explain(error))
+  } finally {
+    sending = false
+  }
+}
+
+// ---- Ask: a spoken question for Claude ------------------------------------------
+//
+// Ask opens the mic right away. The question goes to the phone app, which asks Claude through
+// Anthropic with the user's own key; this checks back once a second for the answer. A long answer is
+// shown a page at a time. "Ask more" is a follow-up in the same conversation.
+
+let asking = false          // the dictation on screen is a question, not a reply to a text
+let askFresh = true         // the next question starts a new conversation with Claude
+let thinking = false        // a question is out and the answer is not back yet
+let askRun = 0              // changes whenever a question is started or dropped
+let answerUnder = false     // the dictation screen was opened from an answer
+let ansPages: string[] = ['']
+let ansPage = 0
+const ASK_WAIT_MS = 60000
+
+// A built-in paragraph, for trying out scroll styles and speeds without asking a question.
+const SCROLL_TEST = 'This is a scrolling test, so the words do not matter much. Read along at your normal pace and notice ' +
+  'whether the text keeps up with you, runs ahead, or leaves you waiting. If it runs ahead, slide the speed toward slower ' +
+  'on the phone. If you are waiting on it, slide it toward faster. Try each scroll style too: smooth keeps moving the ' +
+  'whole time, glide slides up one line and then rests, and lines jumps a line at a time. The last sentence is coming up ' +
+  'now. When you can read this line comfortably, the speed is set about right for you. That is the end of the test.'
+
+/** The phone-page button: puts the test paragraph up on the glasses. */
+export function scrollTest(): void {
+  collapse()
+  openDash()
+  openScrollTest()
+}
+
+function openScrollTest(): void {
+  thinking = false
+  askRun++
+  nav.push('answer')
+  enter()
+  showAnswer('Scroll test', SCROLL_TEST)
+}
+
+function openAsk(): void {
+  stopFollow()
+  listenContext = ''
+  followUp = false
+  convo = undefined
+  noting = false
+  askFresh = route() !== 'answer'              // from the dashboard: a new conversation, nothing carried over
+  answerUnder = route() === 'answer'
+  askRun++                  // a question still out is dropped
+  thinking = false
+  asking = true
+  target = undefined
+  nav.push('dictate')
+  enter()
+  void startDictation()
+}
+
+let ansHead = 'Claude'
+let ansFull = ''
+
+function showAnswer(title: string, text: string): void {
+  ansHead = title
+  ansFull = text
+  ansPages = screens(text)
+  ansPage = 0
+  paintAnswer()
+  autoScroll(true)
+}
+
+function paintAnswer(): void {
+  const n = ansPages.length
+  put(ansTitle, n > 1 && scrollSec() <= 0 ? `${ansHead}  ·  page ${ansPage + 1}/${n}` : ansHead)
+  put(ansText, ansPages[ansPage])
+  put(ansNext, n > 1 && ansPage === n - 1 ? 'Top' : 'More')
+}
+
+function answerMore(): void {
+  stopFollow()                                    // a press means "I am reading": do not open the mic on me
+  if (thinking) {
+    Toast.show('Still thinking…')
+    return
+  }
+  if (skipAhead()) return
+  if (ansPages.length < 2) {
+    Toast.show('That is all of it')
+    return
+  }
+  ansPage = (ansPage + 1) % ansPages.length
+  paintAnswer()
+  autoScroll(ansPage === 0)
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+async function submitAsk(question: string): Promise<void> {
+  const my = ++askRun
+  thinking = true
+  void cancelDictation()
+  nav.pop()                                   // leave the dictation screen
+  if (!answerUnder) nav.push('answer')
+  enter()
+  showAnswer('Claude is thinking…', question)
+  let title = 'Ask problem'
+  let text = ''
+  let drafted: Draft | undefined
+  try {
+    await askStart(question, askFresh)
+    askFresh = false
+    const began = Date.now()
+    for (;;) {
+      await pause(1000)
+      if (my !== askRun) return               // closed, or a newer question
+      if (Date.now() - began > ASK_WAIT_MS) {
+        text = 'No answer came back in time. Try again.'
+        break
+      }
+      let now: { state: string; answer: string; draft?: Draft }
+      try { now = await askState() } catch { continue }   // one missed check is not a failure
+      if (my !== askRun) return
+      if (now.state === 'done') {
+        title = 'Claude'
+        text = now.answer || 'No answer came back.'
+        drafted = now.draft
+        break
+      }
+      if (now.state === 'error') { text = now.answer || 'Something went wrong.'; break }
+      if (now.state === 'idle') { text = 'The phone app lost the question. Try again.'; break }
+    }
+  } catch (error) {
+    if (my !== askRun) return
+    text = explain(error)
+  }
+  thinking = false
+  showAnswer(title, text)
+  awake()
+  // "Text my wife..." comes back as a draft: put it up with Send and Cancel. Cancel returns here.
+  if (drafted && route() === 'answer') offerDraft(drafted)
+  else if (title === 'Claude' && micMode === 'record' && route() === 'answer' && /\?\s*$/.test(text) && text.length <= 200) {
+    // Claude asked something back: after a moment to read it, the mic opens for the answer.
+    // The question stays up on the listening screen, so there is no need to wait for it to be
+    // read first: waiting only meant the first words were said before the mic was open.
+    const readMs = 600
+    if (followTimer) clearTimeout(followTimer)
+    followTimer = setTimeout(() => {
+      followTimer = undefined
+      if (my === askRun && route() === 'answer' && !thinking) openFollowUp(text)
+    }, readMs)
+  }
+}
+

@@ -1,0 +1,42 @@
+# Started by hand from the Actions tab. Needs four repository secrets: SIGNING_KEYSTORE_BASE64,
+# SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS and SIGNING_KEY_PASSWORD.
+name: Publish a release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build, signed
+        env:
+          KEYSTORE: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SIGNING_STORE_FILE: ${{ runner.temp }}/signing.p12
+        run: |
+          test -n "$KEYSTORE" || { echo "::error::The signing secrets are not set."; exit 1; }
+          echo "$KEYSTORE" | base64 -d > "$SIGNING_STORE_FILE"
+          gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon
+          rm -f "$SIGNING_STORE_FILE"
+          cp app/build/outputs/apk/release/app-release.apk DailyHUD.apk
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" app/build.gradle)
+          gh release create "v$VERSION" DailyHUD.apk --target "$GITHUB_SHA" --title "DailyHUD $VERSION" --generate-notes

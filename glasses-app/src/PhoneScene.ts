@@ -1,0 +1,143 @@
+import { Button, clipboard, Column, Dimension, Row, Scroll, Slider, Space, Text, Toast, UIScene, type UI } from 'rapp'
+import { setKey } from './link'
+import { keysSeen } from './crown'
+import { scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
+import { updateWeather } from './weather'
+
+const FULL = Dimension.percent(1.0)
+
+function Toggle(item: TopItem): UI {
+  return Button({ label: topLabels[item] }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 })
+    .onClick(() => { void toggleTop(item) })
+}
+
+function Action(label: string, kind: 'primary' | 'secondary', run: () => void): UI {
+  return Button({ label }).design({ kind }).style({ width: FULL, height: 48, borderRadius: 12 }).onClick(run)
+}
+
+async function pasteKey(): Promise<void> {
+  try {
+    const text = (await clipboard.read())?.trim() ?? ''
+    if (!/^[a-z0-9]{24}$/.test(text)) {
+      Toast.show('That is not a link key. Copy it in the DailyHUD phone app first.')
+      return
+    }
+    await setKey(text)
+    Toast.show('Link key saved')
+    await refresh()
+  } catch (error) {
+    Toast.show(String((error as Error)?.message ?? error))
+  }
+}
+
+/** Setup and status. The replying itself happens on the glasses. */
+export class PhoneScene extends UIScene {
+  protected override buildContent(): UI {
+    return Scroll({ axis: 'vertical' }, [
+      Column({}, [
+        Text({ str: 'DailyHUD' }).style({ width: FULL, fontSize: 24 }),
+        Space(4),
+        Text({ str: linkStatus }).style({ width: FULL, fontSize: 15, textColor: 0x02c28d }),
+        Space(4),
+        Text({ str: cardStatus }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
+        Text({ str: drawStatus }).style({ width: FULL, fontSize: 13, textColor: 0xe0a040 }),
+        Space(16),
+        Text({ str: 'One-time setup' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Text({ str: '1. Install the DailyHUD phone app (Android) from github.com/mattg8892/dailyhud.\n2. Open it, go to Setup, and tap "Copy link key".\n3. Come back here and tap "Paste link key".' })
+          .style({ width: FULL, fontSize: 15 }),
+        Space(12),
+        Action('Paste link key', 'primary', () => { void pasteKey() }),
+        Space(8),
+        Action('Check the link', 'secondary', () => { void refresh() }),
+        Space(20),
+        Text({ str: 'On the glasses now' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Text({ str: inboxTitle }).style({ width: FULL, fontSize: 16 }),
+        Space(4),
+        Text({ str: inboxText }).style({ width: FULL, fontSize: 18 }),
+        Space(20),
+        Text({ str: 'The orb' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Button({ label: orbLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 })
+          .onClick(() => { void toggleOrb() }),
+        Space(20),
+        Text({ str: 'Reading long texts and answers' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Text({ str: scrollLabel }).style({ width: FULL, fontSize: 15 }),
+        Space(6),
+        Row({ align: 'center', justify: 'between' }, [
+          Button({ label: '◀' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
+            .onClick(() => nudgeScroll(-1)),
+          Slider({ bind: scrollSteps, min: 0, max: SCROLL_MAX, step: 1 }).style({ width: Dimension.percent(0.58), height: 48 })
+            .onEvent('valueChange', event => setScroll((event.data as { value: number }).value, false))
+            .onEvent('valueCommit', event => setScroll((event.data as { value: number }).value)),
+          Button({ label: '▶' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
+            .onClick(() => nudgeScroll(1)),
+        ]).style({ width: FULL }),
+        Space(4),
+        Space(8),
+        Button({ label: styleLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 })
+          .onClick(() => { void toggleScrollStyle() }),
+        Space(8),
+        Action('Show the scroll test on the glasses', 'secondary', () => scrollTest()),
+        Space(6),
+        Text({ str: 'Slide left for faster, right for slower. All the way left turns it off. A change restarts whatever long text is on the glasses from the top.' })
+          .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
+        Space(20),
+        Text({ str: 'Top line on the glasses' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Text({ str: 'Tap to turn a part on or off. What is left stays centered.' }).style({ width: FULL, fontSize: 15 }),
+        Space(8),
+        Toggle('time'),
+        Space(8),
+        Toggle('date'),
+        Space(8),
+        Toggle('temp'),
+        Space(8),
+        Toggle('battery'),
+        Space(8),
+        Button({ label: bellLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 })
+          .onClick(() => { void toggleBell() }),
+        Space(14),
+        Text({ str: gapLabel }).style({ width: FULL, fontSize: 15 }),
+        Space(6),
+        Row({ align: 'center', justify: 'between' }, [
+          Button({ label: '◀' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
+            .onClick(() => nudgeGap(-1)),
+          Slider({ bind: topGap, min: 0, max: GAP_MAX, step: 1 }).style({ width: Dimension.percent(0.58), height: 48 })
+            .onEvent('valueChange', event => setGap((event.data as { value: number }).value, false))
+            .onEvent('valueCommit', event => setGap((event.data as { value: number }).value)),
+          Button({ label: '▶' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
+            .onClick(() => nudgeGap(1)),
+        ]).style({ width: FULL }),
+        Space(12),
+        Text({ str: weatherStatus }).style({ width: FULL, fontSize: 15 }),
+        Space(8),
+        Action('Update weather', 'secondary', () => { void updateWeather() }),
+        Space(20),
+        Text({ str: 'Microphone' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Button({ label: micLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 })
+          .onClick(() => { void toggleMic() }),
+        Space(20),
+        Text({ str: 'Mic log (last dictation)' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Action('Copy mic log', 'secondary', () => {
+          void clipboard.write(micLog.get()).then(() => Toast.show('Mic log copied')).catch(() => Toast.show('Could not copy'))
+        }),
+        Space(6),
+        Text({ str: micLog }).style({ width: FULL, fontSize: 12, textColor: 0xa0a0a0 }),
+        Space(20),
+        Text({ str: 'Crown' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Text({ str: crownStatus }).style({ width: FULL, fontSize: 15 }),
+        Space(4),
+        Text({ str: keysSeen }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
+        Space(8),
+        Action('Crown not moving the highlight? Switch mode', 'secondary', () => { void toggleCrownMode() }),
+        Space(24),
+      ]).theme({ textColor: 0xe6e6e6 }).style({ width: FULL, padding: 16 }),
+    ]).style({ width: FULL, height: FULL, background: 0x000000 })
+  }
+}

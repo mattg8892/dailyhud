@@ -1,0 +1,179 @@
+// Records what you say from the glasses' raw microphone stream and has the phone turn it into text.
+//
+// The glasses' own speech service cancels a whole session at every tiny break in the audio. The raw
+// stream has the same tiny breaks, but here they are simply filled with silence, so the recording
+// is continuous. It is passed to the phone app piece by piece while you talk (over the on-phone
+// link, not Bluetooth) and transcribed there when you finish. Nothing is stored on the glasses.
+import { audioCapture, type AudioSource } from 'rapp'
+import { heardState, sendAudio, startTranscribe } from './link'
+
+const CHANNEL = 'microphone.asr'
+const PIECE_BYTES = 24000            // three quarters of a second per piece sent to the phone
+const MAX_FILL_SAMPLES = 16000       // never invent more than a second of silence for one break
+
+export interface Recording {
+  /** True once sound has been heard that is clearly louder than the background. */
+  voiced(): boolean
+  /** How loud the voice is right now, from 0 (background only) to 1. */
+  level(): number
+  /** When speech was last heard, as a Date.now() time. */
+  lastVoiceAt(): number
+  /** Stops recording and returns the words. Throws with a plain reason when it cannot. */
+  finish(): Promise<string>
+  /** Stops recording and throws the sound away. */
+  cancel(): Promise<void>
+}
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+export function base64(bytes: Uint8Array): string {
+  let out = ''
+  let i = 0
+  for (; i + 2 < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2]
+    out += B64[n >> 18] + B64[(n >> 12) & 63] + B64[(n >> 6) & 63] + B64[n & 63]
+  }
+  if (i + 1 === bytes.length) {
+    const n = bytes[i] << 16
+    out += B64[n >> 18] + B64[(n >> 12) & 63] + '=='
+  } else if (i + 2 === bytes.length) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8)
+    out += B64[n >> 18] + B64[(n >> 12) & 63] + B64[(n >> 6) & 63] + '='
+  }
+  return out
+}
+
+function reason(error: unknown): string {
+  const e = error as { code?: unknown; message?: unknown }
+  return String(e?.message ?? e?.code ?? error)
+}
+
+let counter = 0
+// Only one recording can be open at a time. Starting a new one waits for the last one to finish closing.
+let closing: Promise<void> = Promise.resolve()
+
+/** Opens the mic and starts recording. `opened` is called when the first sound arrives. */
+export async function startRecording(opened: () => void, note: (line: string) => void): Promise<Recording> {
+  await closing
+  const caps = await audioCapture.capabilities()
+  const source: AudioSource | undefined = caps.sources.find(s => s.kind === 'glasses' && s.channelId === CHANNEL)
+  if (!caps.available || !source) throw new Error('The glasses microphone stream is not available.')
+
+  const id = `r${Date.now().toString(36)}${(counter++).toString(36)}`
+  const offs: Array<() => void> = []
+  let pending: Uint8Array[] = []
+  let pendingBytes = 0
+  let seq = 0
+  let nextOffset = -1
+  let frames = 0
+  let filledMs = 0
+  let stopped = false
+  let sendError = ''
+  let chain: Promise<void> = Promise.resolve()
+
+  // Telling speech from background: the background level is learned as the quietest recent sound.
+  let floor = 0
+  let recent = 0                     // the level over the last few frames
+  let lastFrameAt = 0
+  let voiced = false
+  let lastVoice = 0
+
+  const flush = (): void => {
+    if (pendingBytes === 0) return
+    const piece = new Uint8Array(pendingBytes)
+    let at = 0
+    for (const p of pending) { piece.set(p, at); at += p.length }
+    pending = []
+    pendingBytes = 0
+    const n = seq++
+    chain = chain.then(async () => {
+      if (sendError) return
+      try { await sendAudio(id, n, base64(piece)) } catch (error) { sendError = reason(error) }
+    })
+  }
+
+  const push = (bytes: Uint8Array): void => {
+    pending.push(bytes)
+    pendingBytes += bytes.length
+    if (pendingBytes >= PIECE_BYTES) flush()
+  }
+
+  const take = (f: { sampleOffset: number; channels: number }, raw: ArrayLike<number>): void => {
+    if (stopped) return
+    const bytes = raw instanceof Uint8Array ? raw.slice() : Uint8Array.from(raw as ArrayLike<number>)
+    const n = Math.floor(bytes.length / 2)
+    if (frames++ === 0) opened()
+    if (nextOffset >= 0) {
+      if (f.sampleOffset < nextOffset) return                      // a repeat of sound already kept
+      const gap = f.sampleOffset - nextOffset
+      if (gap > 0) {                                               // a break: fill it with silence
+        const fill = Math.min(gap, MAX_FILL_SAMPLES)
+        push(new Uint8Array(fill * 2))
+        filledMs += fill / 16
+      }
+    }
+    nextOffset = f.sampleOffset + n
+    push(bytes)
+
+    let sum = 0
+    for (let i = 0; i + 1 < bytes.length; i += 2) {
+      let v = bytes[i] | (bytes[i + 1] << 8)
+      if (v > 32767) v -= 65536
+      sum += v * v
+    }
+    const rms = n ? Math.sqrt(sum / n) : 0
+    const now = Date.now()
+    floor = floor === 0 ? rms : Math.min(rms, floor * 1.03 + 1)   // drifts up slowly, drops at once
+    if (rms > Math.max(floor * 3, 260)) {
+      voiced = true
+      lastVoice = now
+    } else if (recent > Math.max(rms * 3, 260)) {
+      // It just went much quieter than it had been: what came before was speech, even if the
+      // recording started mid-word and the background level had not been learned yet.
+      voiced = true
+      lastVoice = Math.max(lastVoice, lastFrameAt)
+    }
+    recent = recent === 0 ? rms : recent * 0.7 + rms * 0.3
+    lastFrameAt = now
+  }
+
+  offs.push(audioCapture.onBinaryData(f => { take(f, f.bytes) }))
+  offs.push(audioCapture.onData(f => { take(f, f.bytes) }))
+  offs.push(audioCapture.onError(e => { note(`recording error ${String(e.code)} ${String(e.message ?? '')}`) }))
+
+  const started = await audioCapture.startStream({ sources: [source], mode: 'independent', onSourceLoss: 'stopAll', delivery: 'binary' })
+  note(`recording started (delivery=${started.delivery})`)
+
+  const stop = async (): Promise<void> => {
+    if (stopped) return
+    stopped = true
+    for (const off of offs) off()
+    closing = (async () => { try { await audioCapture.stopStream() } catch { /* already stopped */ } })()
+    await closing
+  }
+
+  return {
+    voiced: () => voiced,
+    level: () => (stopped || Date.now() - lastFrameAt > 500) ? 0 : Math.max(0, Math.min(1, (recent - Math.max(floor * 2, 150)) / 2500)),
+    lastVoiceAt: () => lastVoice,
+    cancel: async () => { await stop() },
+    finish: async () => {
+      await stop()
+      flush()
+      await chain
+      note(`recorded ${(Math.max(0, nextOffset) / 16000).toFixed(1)} s in ${frames} frames, ${filledMs.toFixed(0)} ms of breaks filled, ${seq} pieces sent`)
+      if (frames === 0) throw new Error('No sound came from the glasses microphone.')
+      if (sendError) throw new Error(`Could not pass the recording to the phone app: ${sendError}`)
+      await startTranscribe(id, seq)
+      const began = Date.now()
+      for (;;) {
+        await new Promise<void>(resolve => setTimeout(resolve, 400))
+        let now: { state: string; text: string; detail: string }
+        try { now = await heardState(id) } catch { if (Date.now() - began > 55000) throw new Error('The phone app stopped answering.'); continue }
+        if (now.state === 'done') { note(`transcribed: ${now.detail}`); return now.text }
+        if (now.state === 'error') { note(`transcription failed: ${now.detail}`); throw new Error(now.detail || 'The phone could not transcribe it.') }
+        if (now.state === 'idle') throw new Error('The phone app lost the recording.')
+        if (Date.now() - began > 55000) throw new Error('The phone took too long to transcribe it.')
+      }
+    },
+  }
+}

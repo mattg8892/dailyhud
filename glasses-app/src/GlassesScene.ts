@@ -1,0 +1,372 @@
+import { Column, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
+import {
+  BLACK, GREEN, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, callWho, cancelDictation, confirmText, confirmTitle,
+  confirmYes, cornerLine, dashText, orbOn, orbScale, ring1, ring2, ring3, textOn, tileCal, tileNotes, tilePeople, tileTexts, tileToday, dictStatus, dictText, enter, inboxText, inboxTitle, moveHighlight, nav,
+  nextLabel, noteText, noteTitle, peek, peopleText, peopleTitle, pinLabel, press, replyText, replyTitle, rings, run, todayText, todayTitle, useLabel, type Route,
+} from './model'
+import { noteKey } from './crown'
+
+const FULL = Dimension.percent(1.0)
+
+// RayNeo's own guide for this lens: one green on black, no filled blocks, text at least 18 px,
+// and keep clear of the edges (16 px left and right, 8 px top and bottom).
+const EDGE = { left: 16, top: 8, right: 16, bottom: 8 }
+const SCREEN = { width: FULL, height: FULL, padding: EDGE, background: BLACK }
+const TITLE = { width: FULL, height: 28, fontSize: 22 }
+const BODY = { width: FULL, height: 112, fontSize: 28 }    // three lines
+const BODY4 = { width: FULL, height: 116, fontSize: 22 }   // four smaller lines, for summaries
+
+// Three lines of body text that can be moved up by the app (auto-scroll). It never takes the
+// glasses' own focus, so the crown keeps moving the highlight between buttons.
+function Reader(text: State<string>, controller: ScrollController): UI {
+  return Scroll({ axis: 'vertical', controller }, [
+    Text({ str: text }).style({ width: FULL, fontSize: 28 }),
+  ]).style({ width: FULL, height: 112, focusable: false })
+}
+
+// A button is a thin green outline on black, never a filled block. The highlighted button gets
+// a second ring around it, so its outline is twice as thick.
+function Key(screen: Route, i: number, label: string | State<string>, width: number, fontSize = 20): UI {
+  return Stack({}, [
+    Stack({}, [
+      Stack({}, [
+        Text({ str: label, maxLines: 1 }).style({ fontSize, textColor: GREEN }),
+      ]).style({ width: FULL, height: FULL, background: BLACK, borderRadius: 8 }),
+    ]).style({ width: FULL, height: FULL, padding: 2, background: GREEN, borderRadius: 10 }),
+  ]).style({
+    width, height: 44, padding: 2, borderRadius: 12, focusable: builtInFocus,
+    background: { normal: rings[screen][i], focused: GREEN },
+  }).onClick(() => run(screen, i))
+}
+
+// The orb: three ring layers of one picture. Live, the whole thing swells and each ring brightens
+// in turn; still, it is just the picture.
+function Layer(res: string, glow: State<number>, size: number, live: boolean): UI {
+  return live
+    ? Image({ res }).style({ width: size, height: size }).animate({ opacity: glow }, { duration: 150, easing: 'linear' })
+    : Image({ res }).style({ width: size, height: size })
+}
+
+function Orb(size: number, live: boolean): UI {
+  return live
+    ? Stack({}, [Layer('@orb3.png', ring3, size, true), Layer('@orb2.png', ring2, size, true), Layer('@orb1.png', ring1, size, true)])
+      .style({ width: size, height: size })
+      .animate({ scaleX: orbScale, scaleY: orbScale }, { duration: 150, easing: 'linear' })
+    : Stack({}, [Layer('@orb3.png', ring3, size, false), Layer('@orb2.png', ring2, size, false), Layer('@orb1.png', ring1, size, false)])
+      .style({ width: size, height: size })
+}
+
+// The middle of a screen that has two faces: the full text, or (while the mic is open or Claude is
+// thinking) the orb with a few words beside it. Only one of the two is lit at a time.
+function OrbOrText(full: () => UI, words: State<string>): UI {
+  return Stack({}, [
+    Stack({}, [full()]).style({ width: FULL, height: 112, opacity: textOn }),
+    Row({ align: 'center' }, [
+      Orb(108, true),
+      Space(16),
+      Text({ str: words, maxLines: 4 }).style({ width: 380, height: 112, fontSize: 24, textColor: GREEN }),
+    ]).style({ width: FULL, height: 112, opacity: orbOn }),
+  ]).style({ width: FULL, height: 112 })
+}
+
+// The top half of a tile: a live number, or the orb on the Claude tile.
+function TileHead(top: State<string> | string | undefined, size: number): UI {
+  return top === undefined ? Orb(44, false) : Text({ str: top, maxLines: 1 }).style({ fontSize: size, textColor: GREEN })
+}
+
+// A dashboard item: a live number (or the orb) over a short name, with no box around it. The
+// selected one has a bold bar underneath. Names are a dimmer green so the numbers stand out.
+const DIM = 0x2ea646
+function Tile(i: number, top: State<string> | string | undefined, name: string, width: number, size = 32): UI {
+  return Column({ align: 'center' }, [
+    Stack({}, [TileHead(top, size)]).style({ width, height: 46 }),
+    Text({ str: name, maxLines: 1 }).style({ fontSize: 18, textColor: DIM }),
+    Space(5),
+    Stack({}, []).style({ width: Math.min(56, width - 12), height: 5, borderRadius: 3, background: { normal: rings.dash[i], focused: GREEN } }),
+  ]).style({ width, height: 84, focusable: builtInFocus }).onClick(() => run('dash', i))
+}
+
+// The time, date and temperature. The very same line, in the very same place, on the collapsed
+// screen and on the dashboard, so it never moves when the dashboard opens.
+function TopLine(): UI {
+  // The bell and its count sit at the right-hand end. The same width is left empty at the other
+  // end, so the time line itself stays dead center whether the bell is lit or not.
+  return Row({ align: 'center', justify: 'center' }, [
+    Space(56),
+    Text({ str: cornerLine, maxLines: 1 }).style({ fontSize: 22, textColor: GREEN }),
+    Space(6),
+    Image({ res: '@bell.svg' }).style({ width: 22, height: 22, opacity: bellOn }),
+    Space(4),
+    Text({ str: bellCount, maxLines: 1 }).style({ width: 24, fontSize: 22, textColor: GREEN }),
+  ])
+}
+
+// Collapsed. Almost all of the lens stays dark: one centered line at the top with the time, date,
+// temperature and battery, then a bell with a count when texts are waiting, then a new text shown
+// for a few seconds. There are no buttons here; a press opens the dashboard.
+function Home(): UI {
+  return Column({ align: 'center' }, [
+    TopLine(),
+    Space(8),
+    // A fixed box: it starts out empty, and an empty line with no size of its own has no room to
+    // show a text that arrives later.
+    Text({ str: peek, maxLines: 3, align: 'center' }).style({ width: FULL, height: 100, fontSize: 24, textColor: GREEN }),
+  ]).style(SCREEN)
+}
+
+// The dashboard: the top line, a row of tiles with live numbers, and two lines on what needs attention.
+function Dash(): UI {
+  return Column({ align: 'center' }, [
+    TopLine(),
+    Space(14),
+    Row({ align: 'center' }, [
+      Tile(0, tileTexts, 'Texts', 76),
+      Tile(1, tileToday, 'Today', 76),
+      Tile(2, tileCal, 'Next', 76, 26),
+      Tile(3, undefined, 'Claude', 76),
+      Tile(4, tilePeople, 'People', 76),
+      Tile(5, tileNotes, 'Notes', 76),
+      Tile(6, '×', 'Close', 52),
+    ]),
+    Space(10),
+    Text({ str: dashText, maxLines: 2 }).style({ width: FULL, height: 52, fontSize: 20, textColor: DIM }),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+// One task at a time. Next is the main button, so a stray press never marks one done.
+function Today(): UI {
+  return Column({}, [
+    Text({ str: todayTitle, maxLines: 1 }).style(TITLE),
+    Space(6),
+    Text({ str: todayText, maxLines: 3 }).style(BODY),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('today', 0, 'Next', 164),
+      Space(8),
+      Key('today', 1, 'Done', 164),
+      Space(8),
+      Key('today', 2, 'Back', 164),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+// Quick contacts, one at a time. Next is the main button; turn the crown for Text or Call.
+function People(): UI {
+  return Column({}, [
+    Text({ str: peopleTitle, maxLines: 1 }).style(TITLE),
+    Space(6),
+    Text({ str: peopleText, maxLines: 3 }).style({ width: FULL, height: 112, fontSize: 30 }),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('people', 0, 'Next', 121),
+      Space(8),
+      Key('people', 1, 'Text', 121),
+      Space(8),
+      Key('people', 2, 'Call', 121),
+      Space(8),
+      Key('people', 3, 'Back', 121),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+function Calendar(): UI {
+  return Column({}, [
+    Text({ str: 'Calendar', maxLines: 1 }).style(TITLE),
+    Space(6),
+    Text({ str: calText, maxLines: 4 }).style(BODY4),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('calendar', 0, 'Back', 164),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+// A ringing call. Ignore is the main button: it only clears this screen, the phone keeps ringing.
+function Call(): UI {
+  return Column({}, [
+    Text({ str: 'Incoming call', maxLines: 1 }).style(TITLE),
+    Space(6),
+    Text({ str: callWho, maxLines: 2 }).style({ width: FULL, height: 112, fontSize: 32 }),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('call', 0, 'Ignore', 164),
+      Space(8),
+      Key('call', 1, 'Answer', 164),
+      Space(8),
+      Key('call', 2, 'Decline', 164),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+function Inbox(): UI {
+  return Column({}, [
+    Text({ str: inboxTitle, maxLines: 1 }).style(TITLE),
+    Space(6),
+    Reader(inboxText, inboxScroller),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('inbox', 0, 'Dictate', 96, 18),
+      Space(7),
+      Key('inbox', 1, 'Quick', 96, 18),
+      Space(7),
+      Key('inbox', 2, nextLabel, 96, 18),
+      Space(7),
+      Key('inbox', 3, 'Ignore', 96, 18),
+      Space(7),
+      Key('inbox', 4, 'Back', 96, 18),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+function QuickReply(): UI {
+  return Column({}, [
+    Text({ str: replyTitle, maxLines: 1 }).style(TITLE),
+    Space(6),
+    Text({ str: replyText, maxLines: 3 }).style(BODY),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('reply', 0, 'Use this', 164),
+      Space(8),
+      Key('reply', 1, 'Next one', 164),
+      Space(8),
+      Key('reply', 2, 'Back', 164),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+function Dictate(): UI {
+  return Column({}, [
+    Text({ str: dictStatus, maxLines: 1 }).style(TITLE),
+    Space(6),
+    OrbOrText(() => Reader(dictText, dictScroller), dictText),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('dictate', 0, useLabel, 164),
+      Space(8),
+      Key('dictate', 1, 'Retry', 164),
+      Space(8),
+      Key('dictate', 2, 'Cancel', 164),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+// Claude's answer, a page at a time. "Ask more" is a follow-up in the same conversation.
+function Answer(): UI {
+  return Column({}, [
+    Text({ str: ansTitle, maxLines: 1 }).style(TITLE),
+    Space(6),
+    OrbOrText(() => Reader(ansText, answerScroller), ansText),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('answer', 0, ansNext, 164),
+      Space(8),
+      Key('answer', 1, 'Ask more', 164),
+      Space(8),
+      Key('answer', 2, 'Back', 164),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+// The first button does it (Send, or Done): one press. Turn the crown to reach Cancel.
+function Confirm(): UI {
+  return Column({}, [
+    Text({ str: confirmTitle, maxLines: 1 }).style(TITLE),
+    Space(6),
+    Text({ str: confirmText, maxLines: 3 }).style(BODY),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('confirm', 0, confirmYes, 164),
+      Space(8),
+      Key('confirm', 1, 'Cancel', 164),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+// Notes, one at a time. Next is the main button; turn the crown for New, Pin, Delete or Back.
+function Notes(): UI {
+  return Column({}, [
+    Text({ str: noteTitle, maxLines: 1 }).style(TITLE),
+    Space(6),
+    Text({ str: noteText, maxLines: 3 }).style(BODY),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('notes', 0, 'Next', 96, 18),
+      Space(7),
+      Key('notes', 1, 'New', 96, 18),
+      Space(7),
+      Key('notes', 2, pinLabel, 96, 18),
+      Space(7),
+      Key('notes', 3, 'Delete', 96, 18),
+      Space(7),
+      Key('notes', 4, 'Back', 96, 18),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+// The last step of a request made through Claude: Confirm (or Send), Retry, Cancel.
+function Offer(): UI {
+  return Column({}, [
+    Text({ str: confirmTitle, maxLines: 1 }).style(TITLE),
+    Space(6),
+    Text({ str: confirmText, maxLines: 3 }).style(BODY),
+    Space(8),
+    Row({ align: 'center' }, [
+      Key('offer', 0, confirmYes, 164),
+      Space(8),
+      Key('offer', 1, 'Retry', 164),
+      Space(8),
+      Key('offer', 2, 'Cancel', 164),
+    ]),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+export class GlassesScene extends UIScene {
+  private lastPress = 0
+  private lastTurn = { code: 0, at: 0 }
+
+  // In highlight mode no button takes the glasses' own focus, so every crown event lands here:
+  // a press runs the highlighted button, a turn moves the highlight.
+  // In built-in focus mode only a press with nothing focused lands here; it runs the main button.
+  protected override onInputEvent(event: InputEvent): void {
+    if (!(event instanceof KeyEvent)) return
+    const now = Date.now()
+    const step = noteKey(event.code)
+    if (step === 0) {                                  // the press
+      if (event.repeat || now - this.lastPress < 500) return
+      this.lastPress = now
+      press()
+      return
+    }
+    if (builtInFocus.get()) return
+    // The same key twice within a few hundredths of a second is one turn reported twice.
+    if (event.code === this.lastTurn.code && now - this.lastTurn.at < 60) return
+    this.lastTurn = { code: event.code, at: now }
+    moveHighlight(step)
+  }
+
+  protected override buildContent(): UI {
+    this.setFocusWrapEnabled(true)
+    enter()
+    return Navigation({ controller: nav }, {
+      home: Home,
+      dash: Dash,
+      inbox: Inbox,
+      today: Today,
+      calendar: Calendar,
+      call: Call,
+      reply: QuickReply,
+      dictate: Dictate,
+      answer: Answer,
+      people: People,
+      confirm: Confirm,
+      offer: Offer,
+      notes: Notes,
+    }).onEvent('change', event => {
+      // The glasses' own Back gesture also changes the screen: stop the mic, reset the highlight.
+      const change = event.data as { operation?: string; reason?: string; from?: { name?: string } }
+      if (change?.reason !== 'back') return
+      if (change.from?.name === 'dictate') void cancelDictation()
+      enter()
+    }).style({ width: FULL, height: FULL })
+  }
+}

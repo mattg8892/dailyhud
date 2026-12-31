@@ -1,0 +1,158 @@
+package io.github.mattg8892.dailyhud;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * A spoken question from the glasses, answered by Claude with the user's own key.
+ *
+ * The question goes out on its own thread and the glasses check back for the answer, so nothing
+ * waits on a slow connection. The last few questions and answers are kept in memory only, so a
+ * follow-up makes sense; they are dropped after ten quiet minutes.
+ */
+final class Ask {
+
+    private static final long FORGET_MS = 10 * 60_000;
+    private static final int KEEP_TURNS = 4;          // question and answer pairs
+
+    private static String state = "idle";             // idle, working, done, error
+    private static String answer = "";
+    private static JSONObject draft;                   // a text Claude drafted, waiting for a press on the glasses
+    private static int run;
+    private static long lastAt;
+    private static final List<String[]> turns = new ArrayList<>();   // {question, answer}
+
+    private Ask() {}
+
+    static synchronized JSONObject snapshot() throws Exception {
+        JSONObject out = new JSONObject().put("ok", true).put("state", state).put("answer", answer);
+        if (draft != null) out.put("draft", draft);
+        return out;
+    }
+
+    /** Starts a question. Returns null, or a short reason it could not start. */
+    static synchronized String start(Context context, String question, boolean fresh) {
+        final String q = question == null ? "" : question.trim();
+        if (q.isEmpty()) return "Empty question";
+        final Context app = context.getApplicationContext();
+        long now = System.currentTimeMillis();
+        // A request started from the dashboard is a new conversation: what was said before (the text
+        // just sent, say) must not leak into it. Only a follow-up carries the earlier turns along.
+        if (fresh || now - lastAt > FORGET_MS) turns.clear();
+        lastAt = now;
+        final int my = ++run;                          // a newer question replaces one still out
+        state = "working";
+        answer = "";
+        draft = null;
+        final JSONArray history = new JSONArray();
+        try {
+            for (String[] t : turns) {
+                history.put(new JSONObject().put("role", "user").put("content", t[0]));
+                history.put(new JSONObject().put("role", "assistant").put("content", t[1]));
+            }
+        } catch (Exception ignored) {
+            // No history is fine.
+        }
+        Thread t = new Thread(() -> {
+            String text;
+            boolean ok = false;
+            JSONObject drafted = null;
+            try {
+                // What Claude gets to work with: names of quick contacts (never numbers) and the
+                // texts that are waiting, so "what did Sam say" and "tell him yes" can work.
+                JSONArray names = new JSONArray();
+                if (People.canRead(app)) for (People.Person p : People.list(app)) names.put(p.name);
+                JSONArray texts = new JSONArray();
+                List<MsgStore.Entry> waiting = MsgStore.snapshot();
+                for (int i = 0; i < waiting.size() && i < 6; i++) {
+                    MsgStore.Entry e = waiting.get(i);
+                    if (e.gone) continue;
+                    texts.put(new JSONObject().put("who", e.who).put("text", e.text == null ? "" : e.text));
+                }
+                JSONObject body = new JSONObject()
+                        .put("question", q)
+                        .put("history", history)
+                        .put("calendar", new JSONArray(PhoneInfo.events(app)))
+                        .put("people", names)
+                        .put("canText", People.canText(app))
+                        .put("canCall", People.canCall(app))
+                        .put("texts", texts)
+                        .put("now", ZonedDateTime.now().format(
+                                DateTimeFormatter.ofPattern("EEEE MMM d yyyy, h:mm a zzz", Locale.US)));
+                JSONObject out = Claude.ask(new Anthropic(ClaudeKey.get(app), 45000), body, Tasks.open());
+                ok = out.optBoolean("ok");
+                text = ok ? out.optString("answer", "") : out.optString("error", "No answer");
+                JSONObject act = ok ? out.optJSONObject("action") : null;
+                if (act != null) {
+                    // Claude only names a person or a task. The match to the real thing happens
+                    // here, and nothing is sent, called or changed until a press on the glasses.
+                    String kind = act.optString("kind", "");
+                    String to = act.optString("to", "").trim();
+                    String message = act.optString("message", "").trim();
+                    if ("text".equals(kind) || "call".equals(kind)) {
+                        People.Person p = People.byName(app, to);
+                        if (p == null) text = "I could not match \"" + to + "\" to one of your quick contacts.";
+                        else if ("text".equals(kind) && message.isEmpty()) text = "I did not catch what to say to " + p.name + ".";
+                        else if ("text".equals(kind)) {
+                            drafted = new JSONObject().put("kind", "text").put("id", p.id).put("name", p.name).put("text", message);
+                            text = "Draft to " + p.name + ": " + message;
+                        } else {
+                            drafted = new JSONObject().put("kind", "call").put("id", p.id).put("name", p.name).put("text", "");
+                            text = "Call " + p.name + "?";
+                        }
+                    } else if ("reply".equals(kind)) {
+                        MsgStore.Entry match = null;
+                        int matches = 0;
+                        String want = to.toLowerCase(Locale.US);
+                        for (MsgStore.Entry e : waiting) {
+                            if (e.gone || e.who == null) continue;
+                            String who = e.who.toLowerCase(Locale.US);
+                            if (who.equals(want)) { match = e; matches = 1; break; }
+                            if (!want.isEmpty() && (who.contains(want) || want.contains(who))) { match = e; matches++; }
+                        }
+                        if (matches != 1) text = "I could not match \"" + to + "\" to a text that is waiting.";
+                        else if (message.isEmpty()) text = "I did not catch what to say to " + match.who + ".";
+                        else {
+                            drafted = new JSONObject().put("kind", "reply").put("id", match.key).put("name", match.who).put("text", message);
+                            text = "Reply to " + match.who + ": " + message;
+                        }
+                    } else if ("add".equals(kind) && !to.isEmpty()) {
+                        drafted = new JSONObject().put("kind", "add").put("id", "").put("name", to).put("text", to);
+                        text = "Add to your list: " + to;
+                    } else if ("done".equals(kind) && !act.optString("id", "").isEmpty()) {
+                        drafted = new JSONObject().put("kind", "done").put("id", act.optString("id")).put("name", to).put("text", to);
+                        text = "Mark done: " + to;
+                    }
+                }
+            } catch (Exception e) {
+                ok = false;
+                drafted = null;
+                text = "Could not reach Claude. Check the phone's connection.";
+            }
+            finish(my, q, ok, text, drafted);
+        }, "dailyhud-ask");
+        t.setDaemon(true);
+        t.start();
+        return null;
+    }
+
+    private static synchronized void finish(int my, String q, boolean ok, String text, JSONObject drafted) {
+        if (my != run) return;                         // a newer question took over
+        state = ok ? "done" : "error";
+        answer = text;
+        draft = drafted;
+        lastAt = System.currentTimeMillis();
+        if (ok) {
+            turns.add(new String[] {q, text});
+            while (turns.size() > KEEP_TURNS) turns.remove(0);
+        }
+    }
+}

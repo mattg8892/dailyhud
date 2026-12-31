@@ -1,0 +1,224 @@
+package io.github.mattg8892.dailyhud;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.text.InputType;
+import android.text.format.DateUtils;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/** The Setup tab: one card per step, each saying whether it is done and what to tap when it is not. */
+final class Setup {
+
+    private final Activity a;
+    private final Runnable redraw;
+    private LinearLayout into;
+    private String updateLine = "";
+
+    Setup(Activity a, Runnable redraw) { this.a = a; this.redraw = redraw; }
+
+    String signature() {
+        return MainActivity.hasAccess(a) + "," + ReplyListenerService.connected + "," + linkLine() + "," + ClaudeKey.isSet(a) + ","
+                + Transcriber.allowed(a) + People.canRead(a) + People.canText(a) + People.canCall(a)
+                + PhoneInfo.canReadCalendar(a) + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine;
+    }
+
+    void draw(LinearLayout list) {
+        into = list;
+        boolean access = MainActivity.hasAccess(a);
+        LinearLayout c = card("1. Your texts and calls", access, access ? (ReplyListenerService.connected ? "On." : "On. Waiting for Android to connect.")
+                : "Turn on notification access for DailyHUD. This is how it sees new texts and calls and sends your replies.");
+        if (!access) {
+            add(c, "Turn on notification access", true, () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+            note(c, "Is the switch greyed out, or does Android say \"Restricted setting\"? Android does that to apps from outside the Play Store. To allow it:\n"
+                    + "1. Tap the switch once, so the message shows up, then close it.\n"
+                    + "2. Tap \"Open App info\" below.\n"
+                    + "3. Tap the three dots at the top right, then \"Allow restricted settings\".\n"
+                    + "4. Come back and turn on notification access.");
+            add(c, "Open App info", false, this::appInfo);
+        }
+
+        boolean linked = Bridge.lastContact != 0;
+        c = card("2. Link the glasses app", linked, linkLine());
+        if (Bridge.problem != null) {
+            add(c, "Try again", true, () -> { Bridge.start(a); redraw.run(); });
+        }
+        note(c, "Copy the link key, then open DailyHUD in the RayNeo app and tap \"Paste link key\". It only works on this phone.");
+        add(c, "Copy link key", !linked, () -> {
+            ClipboardManager board = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+            board.setPrimaryClip(ClipData.newPlainText("DailyHUD link key", Bridge.key(a)));
+            say("Link key copied");
+        });
+
+        boolean mic = Transcriber.allowed(a);
+        c = card("3. Your voice", mic, mic ? "On. What you say into the glasses is turned into words by this phone."
+                : "Android asks for microphone permission before an app may turn speech into words. DailyHUD uses the glasses' mic, not the phone's.");
+        if (!mic) add(c, "Allow microphone", true, () -> ask(Manifest.permission.RECORD_AUDIO));
+
+        boolean key = ClaudeKey.isSet(a);
+        c = card("4. Claude", key, key ? "Your key is saved, encrypted on this phone."
+                : "Bring your own Anthropic key to ask questions, search the web, and add tasks or send texts by voice. Everything else works without it, but dictated words are not tidied up.");
+        note(c, "What is sent: a question goes from this phone straight to Anthropic, along with your open tasks, calendar through tomorrow, quick contact names and waiting texts, so it can answer about them. "
+                + "Dictation goes there to be tidied, with quick contact names for spelling. Phone numbers from your contacts are never sent. Anthropic bills your account for what you use.");
+        if (key) {
+            add(c, "Change key", false, this::enterKey);
+            add(c, "Remove key", false, () -> Ui.sure(a, "Remove your Claude key?", "Claude stops working on the glasses until you add a key again.", "Remove", () -> { ClaudeKey.remove(a); redraw.run(); }));
+        } else {
+            add(c, "Add your key", true, this::enterKey);
+            add(c, "Get a key from Anthropic", false, () -> MainActivity.browse(a, "https://console.anthropic.com/settings/keys"));
+        }
+
+        boolean people = People.canRead(a) && People.canText(a) && People.canCall(a);
+        c = card("5. Quick contacts", people, !People.canRead(a) ? "People you star in your Contacts app show up on the glasses, to text or call."
+                : People.list(a).size() + " starred " + (People.list(a).size() == 1 ? "person" : "people") + " with a phone number. Star people in your Contacts app to add them.");
+        if (!People.canRead(a)) add(c, "Allow contacts", false, () -> ask(Manifest.permission.READ_CONTACTS));
+        if (!People.canText(a)) add(c, "Allow sending texts", false, () -> ask(Manifest.permission.SEND_SMS));
+        if (!People.canCall(a)) add(c, "Allow phone calls", false, () -> ask(Manifest.permission.CALL_PHONE));
+        if (!people) note(c, "Nothing is sent or called until you press Send or Call on the glasses. Your carrier's usual text rates apply.");
+
+        boolean calendar = PhoneInfo.canReadCalendar(a);
+        c = card("6. Calendar", calendar, calendar ? "On. Next shows your events through tomorrow." : "Shows your events through tomorrow under Next.");
+        if (!calendar) add(c, "Allow calendar", false, () -> ask(Manifest.permission.READ_CALENDAR));
+
+        boolean near = PhoneInfo.canReadBluetooth(a);
+        int glasses = PhoneInfo.glassesBattery(a);
+        c = card("7. Glasses battery", near, !near ? "Lets DailyHUD look for the glasses' battery level."
+                : glasses >= 0 ? "Glasses " + glasses + "%." : "Android is not reporting the glasses' battery, so the glasses show the phone's.");
+        if (!near && Build.VERSION.SDK_INT >= 31) add(c, "Allow nearby devices", false, () -> ask(Manifest.permission.BLUETOOTH_CONNECT));
+
+        LinearLayout about = Ui.card(a);
+        about.addView(Ui.heading(a, "About"));
+        note(about, "DailyHUD " + Updates.installed(a) + (updateLine.isEmpty() ? "" : "\n" + updateLine));
+        add(about, "Check for a new version", false, () -> Updates.check(a, true, line -> { updateLine = line; redraw.run(); }));
+        note(about, "Your tasks, notes and key stay on this phone. The developer has no server and gets nothing. "
+                + "DailyHUD talks to Anthropic when you use Claude or dictate with a key saved, and to GitHub once a day to see if there is a new version. "
+                + "The glasses app gets the temperature from Open-Meteo, using your rough location. Your phone's speech recognizer may use its maker's service.");
+        note(about, "Deleting this app deletes its tasks and notes.");
+        note(about, "An independent project. Not made or endorsed by RayNeo or Anthropic.");
+        list.addView(about, Ui.wide(a, 12));
+
+        LinearLayout trouble = Ui.card(a);
+        trouble.addView(Ui.heading(a, "Last dictation"));
+        TextView log = note(trouble, Transcriber.summary());
+        log.setTextIsSelectable(true);
+        list.addView(trouble, Ui.wide(a, 12));
+    }
+
+    /** Android's answer to a permission question. When it will not ask again, the way in is App info. */
+    void answered(String[] permissions, int[] results) {
+        for (int i = 0; i < permissions.length && i < results.length; i++) {
+            if (results[i] == 0 || a.shouldShowRequestPermissionRationale(permissions[i])) continue;
+            boolean texts = Manifest.permission.SEND_SMS.equals(permissions[i]);
+            new AlertDialog.Builder(a).setTitle("Android did not allow it")
+                    .setMessage((texts ? "Android may block texting for apps from outside the Play Store. In App info, tap the three dots at the top right, then \"Allow restricted settings\". After that, "
+                            : "In App info, ") + "tap Permissions and allow it there.")
+                    .setNegativeButton("Not now", null)
+                    .setPositiveButton("Open App info", (d, w) -> appInfo()).show();
+            return;
+        }
+    }
+
+    private void enterKey() {
+        EditText field = Ui.field(a, "sk-ant-…");
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        TextView line = Ui.text(a, "Paste the key from your Anthropic account. It is checked with Anthropic, then saved encrypted on this phone.", 15, Ui.SOFT);
+        LinearLayout box = Ui.column(a);
+        int p = Ui.dp(a, 20);
+        box.setPadding(p, p / 2, p, 0);
+        box.addView(line, Ui.wide());
+        box.addView(field, Ui.wide(a, 12));
+        AlertDialog d = new AlertDialog.Builder(a).setTitle("Your Claude key").setView(box)
+                .setNegativeButton("Cancel", null).setPositiveButton("Save", null).create();
+        if (d.getWindow() != null) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);   // no screenshots of it
+        d.show();
+        Button save = d.getButton(AlertDialog.BUTTON_POSITIVE);
+        save.setOnClickListener(v -> {
+            final String key = field.getText().toString().trim();
+            if (!key.matches("sk-ant-[A-Za-z0-9_\\-]{20,}")) {
+                line.setText("That does not look like an Anthropic key. It starts with sk-ant-.");
+                line.setTextColor(Ui.AMBER);
+                return;
+            }
+            save.setEnabled(false);
+            line.setText("Checking with Anthropic…");
+            line.setTextColor(Ui.SOFT);
+            Thread t = new Thread(() -> {
+                int status;
+                try { status = new Anthropic(key, 10000).check(); } catch (Exception e) { status = -1; }
+                final int got = status;
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    if (!d.isShowing() || a.isFinishing() || a.isDestroyed()) return;
+                    save.setEnabled(true);
+                    if (got == 401 || got == 403) {
+                        line.setText("Anthropic did not accept that key. Copy it again, or make a new one.");
+                        line.setTextColor(Ui.AMBER);
+                    } else if (!ClaudeKey.save(a, key)) {
+                        line.setText("This phone could not store the key safely, so it was not saved.");
+                        line.setTextColor(Ui.AMBER);
+                    } else {
+                        d.dismiss();
+                        say(got >= 200 && got < 300 ? "Key accepted and saved" : "Key saved. Anthropic could not be reached to check it.");
+                        redraw.run();
+                    }
+                });
+            }, "dailyhud-key");
+            t.setDaemon(true);
+            t.start();
+        });
+    }
+
+    private String linkLine() {
+        if (Bridge.problem != null) return "The link could not start (" + Bridge.problem + "). Close DailyHUD and open it again.";
+        if (Bridge.lastContact == 0) return "The glasses app has not connected since DailyHUD started.";
+        long ago = System.currentTimeMillis() - Bridge.lastContact;
+        return ago < 90_000 ? "Connected." : "Last heard from the glasses app "
+                + DateUtils.getRelativeTimeSpanString(Bridge.lastContact, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) + ".";
+    }
+
+    private LinearLayout card(String title, boolean done, String line) {
+        LinearLayout c = Ui.card(a);
+        c.addView(Ui.heading(a, (done ? "✓  " : "") + title));
+        if (done) ((TextView) c.getChildAt(0)).setTextColor(Ui.GREEN);
+        note(c, line);
+        into.addView(c, Ui.wide(a, 12));
+        return c;
+    }
+
+    private TextView note(LinearLayout c, String s) {
+        TextView t = Ui.text(a, s, 15, Ui.SOFT);
+        c.addView(t, Ui.wide(a, 6));
+        return t;
+    }
+
+    private void add(LinearLayout c, String label, boolean main, Runnable run) {
+        c.addView(Ui.button(a, label, main, run), Ui.wide(a, 10));
+    }
+
+    private void ask(String permission) { a.requestPermissions(new String[] {permission}, 1); }
+
+    private void appInfo() {
+        open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.getPackageName(), null)));
+    }
+
+    private void open(Intent i) {
+        try { a.startActivity(i); } catch (RuntimeException e) { say("Android would not open that page. Look for DailyHUD in Settings, Apps."); }
+    }
+
+    private void say(String s) { Toast.makeText(a, s, Toast.LENGTH_SHORT).show(); }
+}

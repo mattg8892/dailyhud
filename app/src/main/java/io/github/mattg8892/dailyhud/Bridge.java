@@ -1,0 +1,313 @@
+package io.github.mattg8892.dailyhud;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * The link the glasses app talks to. It listens on 127.0.0.1 only, so nothing off this
+ * phone can reach it, and every request must carry the link key.
+ *
+ * Protocol: the client sends one line of JSON and gets one line of JSON back.
+ *   {"t": key, "op": "ping"}
+ *   {"t": key, "op": "list"}
+ *   {"t": key, "op": "reply", "key": messageKey, "text": "..."}
+ *   {"t": key, "op": "ignore", "key": messageKey}
+ *   {"t": key, "op": "hub"}                      texts, calls, battery, tasks, notes, calendar
+ *   {"t": key, "op": "taskDone", "id": taskId}
+ *   {"t": key, "op": "taskAdd", "title": "..."}
+ *   {"t": key, "op": "noteAdd", "text": "..."}
+ *   {"t": key, "op": "notePin", "id": noteId, "on": true | false}
+ *   {"t": key, "op": "noteDelete", "id": noteId}
+ *   {"t": key, "op": "call", "action": "answer" | "decline"}
+ *   {"t": key, "op": "ask", "q": "..."}          starts a question for Claude
+ *   {"t": key, "op": "text", "id": personId, "text": "..."}   a new text to a quick contact
+ *   {"t": key, "op": "dial", "id": personId}                  a phone call to a quick contact
+ *   {"t": key, "op": "audio", "id": recId, "seq": n, "d": base64}   a piece of a recording from the glasses
+ *   {"t": key, "op": "transcribe", "id": recId, "parts": n}          turn the recording into text
+ *   {"t": key, "op": "heard", "id": recId}                           working, done (with the text) or error
+ *   {"t": key, "op": "askState"}                 working, done (with the answer) or error
+ *   {"t": key, "op": "wait", "v": n}             answers as soon as something changes (a new text, a call), or after 25 s
+ */
+final class Bridge {
+
+    static final int PORT = 38927;
+    private static final int MAX_LINE = 160 * 1024;        // room for a piece of a recording
+    private static final String PREFS = "bridge";
+    private static final String ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+
+    static volatile long lastContact;
+    static volatile String problem;
+
+    private static Thread acceptor;
+    private static ServerSocket server;
+    private static final ExecutorService workers = Executors.newFixedThreadPool(6);
+
+    // A counter that goes up whenever something the glasses show has changed. The glasses app leaves
+    // one "wait" request open; it is answered the moment this moves, so a new text reaches the lens
+    // at once instead of at the next timed check.
+    private static final Object changeLock = new Object();
+    private static long changes = 1;
+
+    static void changed() {
+        synchronized (changeLock) {
+            changes++;
+            changeLock.notifyAll();
+        }
+    }
+
+    private static long waitForChange(long seen) {
+        long until = System.currentTimeMillis() + 25000;
+        synchronized (changeLock) {
+            while (changes == seen) {
+                long left = until - System.currentTimeMillis();
+                if (left <= 0) break;
+                try { changeLock.wait(left); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+            }
+            return changes;
+        }
+    }
+
+    private Bridge() {}
+
+    /** The link key, created once and kept. */
+    static synchronized String key(Context context) {
+        SharedPreferences prefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String key = prefs.getString("key", null);
+        if (key == null) {
+            SecureRandom random = new SecureRandom();
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 24; i++) sb.append(ALPHABET.charAt(random.nextInt(ALPHABET.length())));
+            key = sb.toString();
+            prefs.edit().putString("key", key).apply();
+        }
+        return key;
+    }
+
+    static synchronized boolean running() {
+        return acceptor != null && acceptor.isAlive();
+    }
+
+    static synchronized void start(Context context) {
+        if (running()) return;
+        final Context app = context.getApplicationContext();
+        final String key = key(app);
+        Local.open(app);
+        acceptor = new Thread(() -> {
+            try (ServerSocket s = new ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1"))) {
+                server = s;
+                problem = null;
+                while (!Thread.currentThread().isInterrupted()) {
+                    Socket client = s.accept();
+                    workers.execute(() -> serve(app, key, client));
+                }
+            } catch (Exception e) {
+                problem = e.getMessage();
+            }
+        }, "dailyhud-bridge");
+        acceptor.setDaemon(true);
+        acceptor.start();
+    }
+
+    private static void serve(Context app, String key, Socket client) {
+        try (Socket c = client) {
+            c.setSoTimeout(15000);
+            String line = readLine(c.getInputStream());
+            JSONObject out;
+            try {
+                out = handle(app, key, new JSONObject(line));
+            } catch (Exception e) {
+                out = new JSONObject().put("ok", false).put("error", "Phone app error: " + e.getClass().getSimpleName());
+            }
+            OutputStream os = c.getOutputStream();
+            os.write((out.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+            os.flush();
+        } catch (Exception ignored) {
+            // A dropped connection only affects that one request.
+        }
+    }
+
+    private static JSONObject handle(Context app, String key, JSONObject in) throws Exception {
+        String given = in.optString("t", "");
+        if (!MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8), key.getBytes(StandardCharsets.UTF_8))) {
+            return new JSONObject().put("ok", false).put("error", "Wrong link key");
+        }
+        lastContact = System.currentTimeMillis();
+        String op = in.optString("op", "");
+        JSONObject out = new JSONObject();
+        switch (op) {
+            case "wait":
+                out.put("ok", true);
+                out.put("v", waitForChange(in.optLong("v", -1)));
+                return out;
+            case "ping":
+                out.put("ok", true);
+                out.put("access", MainActivity.hasAccess(app));
+                out.put("connected", ReplyListenerService.connected);
+                return out;
+            case "list": {
+                JSONArray arr = new JSONArray();
+                List<MsgStore.Entry> all = MsgStore.snapshot();
+                for (int i = 0; i < all.size() && i < 10; i++) {
+                    MsgStore.Entry e = all.get(i);
+                    String text = e.text == null ? "" : e.text;
+                    if (text.length() > 500) text = text.substring(0, 500) + "…";
+                    arr.put(new JSONObject()
+                            .put("key", e.key)
+                            .put("who", e.who)
+                            .put("app", e.appLabel)
+                            .put("text", text)
+                            .put("when", e.when)
+                            .put("gone", e.gone));
+                }
+                out.put("ok", true);
+                out.put("access", MainActivity.hasAccess(app));
+                out.put("messages", arr);
+                return out;
+            }
+            case "reply": {
+                String text = in.optString("text", "").trim();
+                if (text.isEmpty()) return out.put("ok", false).put("error", "Empty reply");
+                String failed = MsgStore.send(app, in.optString("key", ""), text);
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "hub": {
+                // Everything the glasses show, in one answer.
+                JSONArray arr = new JSONArray();
+                List<MsgStore.Entry> all = MsgStore.snapshot();
+                for (int i = 0; i < all.size() && i < 10; i++) {
+                    MsgStore.Entry e = all.get(i);
+                    String text = e.text == null ? "" : e.text;
+                    if (text.length() > 500) text = text.substring(0, 500) + "…";
+                    arr.put(new JSONObject().put("key", e.key).put("who", e.who).put("app", e.appLabel)
+                            .put("text", text).put("when", e.when).put("gone", e.gone));
+                }
+                out.put("ok", true);
+                out.put("access", MainActivity.hasAccess(app));
+                out.put("messages", arr);
+                out.put("call", new JSONObject()
+                        .put("ringing", CallWatch.ringing())
+                        .put("who", CallWatch.who())
+                        .put("since", CallWatch.since())
+                        .put("canAnswer", CallWatch.canAnswer())
+                        .put("canDecline", CallWatch.canDecline()));
+                out.put("missed", new JSONArray(CallWatch.missedWho()));
+                out.put("battery", new JSONObject()
+                        .put("phone", PhoneInfo.phoneBattery(app))
+                        .put("glasses", PhoneInfo.glassesBattery(app)));
+                JSONArray tasks = new JSONArray();
+                int due = 0;
+                for (Tasks.Row t : Tasks.open()) {
+                    if (t.today) due++;
+                    if (tasks.length() < 12) {
+                        tasks.put(new JSONObject().put("id", t.id).put("title", t.title)
+                                .put("label", t.label).put("today", t.today));
+                    }
+                }
+                out.put("today", new JSONObject().put("state", "ok")
+                        .put("problem", "").put("open", Tasks.open().size()).put("due", due).put("tasks", tasks));
+                // The notes are only sent again when they have changed since the glasses last got them.
+                long version = Notes.version();
+                if (in.optLong("notesV", -1) != version) {
+                    JSONArray notes = new JSONArray();
+                    for (Notes.Note n : Notes.all()) notes.put(new JSONObject().put("id", n.id).put("text", n.text).put("pinned", n.pinned));
+                    out.put("notes", notes);
+                }
+                out.put("notesV", version);
+                JSONArray people = new JSONArray();
+                for (People.Person p : People.list(app)) people.put(new JSONObject().put("id", p.id).put("name", p.name));
+                out.put("people", new JSONObject().put("allowed", People.canRead(app))
+                        .put("canText", People.canText(app)).put("canCall", People.canCall(app)).put("list", people));
+                out.put("calendar", new JSONObject().put("allowed", PhoneInfo.canReadCalendar(app))
+                        .put("events", new JSONArray(PhoneInfo.events(app))));
+                return out;
+            }
+            case "text": {
+                String failed = People.text(app, in.optString("id", ""), in.optString("text", ""));
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "dial": {
+                String failed = People.call(app, in.optString("id", ""));
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "taskAdd": {
+                String failed = Tasks.add(in.optString("title", ""), "", false);
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "taskDone": {
+                String failed = Tasks.setDone(in.optString("id", ""), true);
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "noteAdd":
+                return result(out, Notes.add(in.optString("text", "")));
+            case "notePin":
+                return result(out, Notes.pin(in.optString("id", ""), in.optBoolean("on", true)));
+            case "noteDelete":
+                return result(out, Notes.delete(in.optString("id", "")));
+            case "call": {
+                String failed = CallWatch.act(app, in.optString("action", ""));
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "audio": {
+                String failed = Transcriber.add(in.optString("id", ""), in.optInt("seq", 0), in.optString("d", ""));
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "transcribe": {
+                String failed = Transcriber.start(app, in.optString("id", ""), in.optInt("parts", 0));
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "heard":
+                return Transcriber.snapshot(in.optString("id", ""));
+            case "ask": {
+                String failed = Ask.start(app, in.optString("q", ""), in.optBoolean("fresh", false));
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "askState":
+                return Ask.snapshot();
+            case "ignore":
+                if (MsgStore.ignore(in.optString("key", ""))) return out.put("ok", true);
+                return out.put("ok", false).put("error", "That message is no longer on the list.");
+            default:
+                return out.put("ok", false).put("error", "Unknown request");
+        }
+    }
+
+    private static JSONObject result(JSONObject out, String failed) throws Exception {
+        return failed == null ? out.put("ok", true) : out.put("ok", false).put("error", failed);
+    }
+
+    private static String readLine(InputStream in) throws Exception {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        int b;
+        while ((b = in.read()) != -1) {
+            if (b == '\n') break;
+            buf.write(b);
+            if (buf.size() > MAX_LINE) throw new IllegalStateException("too long");
+        }
+        return new String(buf.toByteArray(), StandardCharsets.UTF_8);
+    }
+}

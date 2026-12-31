@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A pair of lenses with a line of text and a selection bar lit on one of them. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#44E070" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M31,43h17a4,4 0,0 1,4 4v10a10,10 0,0 1,-10 10h-5a10,10 0,0 1,-10 -10v-10a4,4 0,0 1,4 -4z" />
+    <path android:strokeColor="#44E070" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M60,43h17a4,4 0,0 1,4 4v10a10,10 0,0 1,-10 10h-5a10,10 0,0 1,-10 -10v-10a4,4 0,0 1,4 -4z" />
+    <path android:strokeColor="#44E070" android:strokeWidth="3.2" android:strokeLineCap="round" android:pathData="M52,49q2,-2 4,0" />
+    <path android:strokeColor="#44E070" android:strokeWidth="2.6" android:strokeLineCap="round" android:pathData="M63.5,51h11M66,57.5h6" />
+</vector>

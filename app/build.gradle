@@ -1,0 +1,53 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The signing key is never in this repository. When its four values are present in the environment
+// (GitHub Actions secrets), the release is signed; otherwise the build comes out unsigned.
+def signingFile = System.getenv('SIGNING_STORE_FILE')
+
+android {
+    namespace 'io.github.mattg8892.dailyhud'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.mattg8892.dailyhud'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    signingConfigs {
+        if (signingFile) {
+            release {
+                storeFile file(signingFile)
+                storePassword System.getenv('SIGNING_STORE_PASSWORD')
+                keyAlias System.getenv('SIGNING_KEY_ALIAS')
+                keyPassword System.getenv('SIGNING_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signingFile) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

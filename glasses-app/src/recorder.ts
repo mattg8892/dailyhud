@@ -50,9 +50,12 @@ function reason(error: unknown): string {
 let counter = 0
 // Only one recording can be open at a time. Starting a new one waits for the last one to finish closing.
 let closing: Promise<void> = Promise.resolve()
+// Voice control's ear gives the mic up the moment something is to be recorded.
+let closeEar: (() => Promise<void>) | undefined
 
 /** Opens the mic and starts recording. `opened` is called when the first sound arrives. */
 export async function startRecording(opened: () => void, note: (line: string) => void): Promise<Recording> {
+  if (closeEar) await closeEar()
   await closing
   const caps = await audioCapture.capabilities()
   const source: AudioSource | undefined = caps.sources.find(s => s.kind === 'glasses' && s.channelId === CHANNEL)
@@ -175,5 +178,159 @@ export async function startRecording(opened: () => void, note: (line: string) =>
         if (Date.now() - began > 55000) throw new Error('The phone took too long to transcribe it.')
       }
     },
+  }
+}
+
+// ---- The ear: listening for voice control -------------------------------------------------------
+//
+// With voice control on, the mic stays open between dictations. Here sound is only sorted into speech and
+// quiet: a stretch of speech is kept just long enough to be turned into words, and quiet is dropped.
+
+export interface Speech {
+  /** When it began, as a Date.now() time. */
+  at: number
+  /** The sound so far, a little before the first word included. */
+  sound(): Uint8Array
+}
+
+export interface EarEvents {
+  began(s: Speech): void
+  /** It has gone on for a while: enough to tell whether it starts with the wake words. */
+  going(s: Speech): void
+  ended(s: Speech): void
+  lost(why: string): void
+  /** A recording took the mic: the ear is closed. */
+  taken(): void
+}
+
+const BEFORE_MS = 400              // kept from before the first loud sound, so a soft "hey" is not cut off
+const GOING_MS = 2600
+const QUIET_MS = 750               // this much quiet ends a stretch of speech
+const LONGEST_MS = 20000
+const LEAST_MS = 160               // a click or a cough is shorter than this
+
+/** Opens the ear. Returns a way to close it, which waits until the mic is free for something else. */
+export async function openEar(on: EarEvents): Promise<() => Promise<void>> {
+  await closing
+  const caps = await audioCapture.capabilities()
+  const source: AudioSource | undefined = caps.sources.find(s => s.kind === 'glasses' && s.channelId === CHANNEL)
+  if (!caps.available || !source) throw new Error('The glasses microphone stream is not available.')
+  let shut = false
+  let starting: Promise<unknown> = Promise.resolve()
+  let floor = 0
+  let next = -1
+  let frameAt = Date.now()
+  let before: Uint8Array[] = []
+  let beforeMs = 0
+  let kept: Uint8Array[] | undefined
+  let speech: Speech | undefined
+  let length = 0
+  let loud = 0
+  let quiet = 0
+  let told = false
+  const offs: Array<() => void> = []
+
+  const join = (all: Uint8Array[]): Uint8Array => {
+    const out = new Uint8Array(all.reduce((n, p) => n + p.length, 0))
+    let at = 0
+    for (const p of all) { out.set(p, at); at += p.length }
+    return out
+  }
+  const end = (): void => {
+    const s = speech
+    const enough = loud >= LEAST_MS
+    kept = undefined
+    speech = undefined
+    if (s && told && enough) on.ended(s)
+  }
+  const take = (f: { sampleOffset: number }, raw: ArrayLike<number>): void => {
+    if (shut) return
+    const bytes = raw instanceof Uint8Array ? raw.slice() : Uint8Array.from(raw as ArrayLike<number>)
+    const n = Math.floor(bytes.length / 2)
+    if (n === 0 || (next >= 0 && f.sampleOffset < next)) return
+    const gap = next >= 0 ? Math.min(f.sampleOffset - next, MAX_FILL_SAMPLES) : 0
+    next = f.sampleOffset + n
+    frameAt = Date.now()
+    if (gap > 0 && kept) { kept.push(new Uint8Array(gap * 2)); length += gap / 16; quiet += gap / 16 }
+    let sum = 0
+    for (let i = 0; i + 1 < bytes.length; i += 2) {
+      let v = bytes[i] | (bytes[i + 1] << 8)
+      if (v > 32767) v -= 65536
+      sum += v * v
+    }
+    const rms = Math.sqrt(sum / n)
+    const ms = n / 16
+    floor = floor === 0 ? rms : Math.min(rms, floor * (1 + 0.0015 * ms / 2) + ms / 20)
+    const isLoud = rms > Math.max(floor * 3, 260)
+    if (!kept) {
+      if (!isLoud) {
+        before.push(bytes)
+        beforeMs += ms
+        while (before.length > 1 && beforeMs - before[0].length / 32 >= BEFORE_MS) beforeMs -= before.shift()!.length / 32
+        return
+      }
+      const all = kept = before
+      before = []
+      length = beforeMs
+      beforeMs = 0
+      loud = 0
+      quiet = 0
+      told = false
+      speech = { at: Date.now(), sound: () => join(all) }
+    }
+    kept.push(bytes)
+    length += ms
+    if (isLoud) { loud += ms; quiet = 0 } else quiet += ms
+    if (!told && loud >= LEAST_MS) { told = true; on.began(speech!) }
+    const was = length - ms
+    if (told && was < GOING_MS && length >= GOING_MS) on.going(speech!)
+    if (quiet >= QUIET_MS || length >= LONGEST_MS) end()
+  }
+
+  offs.push(audioCapture.onBinaryData(f => { take(f, f.bytes) }))
+  offs.push(audioCapture.onData(f => { take(f, f.bytes) }))
+  const close = async (): Promise<void> => {
+    if (shut) { await closing; return }
+    shut = true
+    clearInterval(watch)
+    for (const off of offs) off()
+    if (closeEar === yieldMic) closeEar = undefined
+    // Closing while it is still opening: let it finish opening first, or it would stay on.
+    closing = (async () => { try { await starting; await audioCapture.stopStream() } catch { /* never opened, or already stopped */ } })()
+    await closing
+  }
+  const yieldMic = async (): Promise<void> => { on.taken(); await close() }
+  const fail = (why: string): void => { if (!shut) { void close(); on.lost(why) } }
+  offs.push(audioCapture.onError(e => { fail(String(e.message ?? e.code)) }))
+  // A stream that goes silent without an error (another app took the mic, say) is opened again.
+  const watch = setInterval(() => { if (Date.now() - frameAt > 6000) fail('no sound is arriving') }, 1000)
+  closeEar = yieldMic
+  try {
+    starting = audioCapture.startStream({ sources: [source], mode: 'independent', onSourceLoss: 'stopAll', delivery: 'binary' })
+    await starting
+  } catch (error) {
+    await close()
+    throw new Error(reason(error))
+  }
+  return close
+}
+
+/** The words in a piece of sound, worked out on the phone itself. '' when there are none. */
+export async function wordsIn(sound: Uint8Array): Promise<string> {
+  const id = `v${Date.now().toString(36)}${(counter++).toString(36)}`
+  let seq = 0
+  for (let at = 0; at < sound.length; at += PIECE_BYTES * 2) await sendAudio(id, seq++, base64(sound.subarray(at, at + PIECE_BYTES * 2)))
+  await startTranscribe(id, seq, true)
+  const began = Date.now()
+  for (;;) {
+    await new Promise<void>(resolve => setTimeout(resolve, 150))
+    const now = await heardState(id)
+    if (now.state === 'done') return now.text
+    if (now.state === 'idle') return ''                        // a dictation took over
+    if (now.state === 'error') {
+      if (/not on this phone|not installed|Allow microphone|no speech recognizer|Android 13/.test(now.detail)) throw new Error(now.detail)
+      return ''
+    }
+    if (Date.now() - began > 20000) return ''
   }
 }

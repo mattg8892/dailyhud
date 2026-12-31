@@ -5,6 +5,7 @@ import { phone, server, changed, KEY } from './phone'
 import * as model from '../src/model'
 import { setKey, waitChange } from '../src/link'
 import * as trip from '../src/trip'
+import * as voice from '../src/voice'
 import { drawSheet } from '../src/map'
 
 const m = model as typeof model & { nav: { depth(): number } }
@@ -282,6 +283,51 @@ const tests: Array<[string, () => Promise<void>]> = [
   ['phone app closed: said after three misses, then recovers', async () => {
     phone.up = false; await m.refresh(); assert.doesNotMatch(m.peek.get(), /not reachable/); await m.refresh(); await m.refresh(); assert.match(m.peek.get(), /not reachable/)
     phone.up = true; await m.refresh(); assert.equal(m.peek.get(), '')
+  }],
+  ['voice: what counts as "Hey Claude"', async () => {
+    const yes: Array<[string, string]> = [['Hey Claude', ''], ['hey cloud', ''], ['Hey, Claude. Texts', 'Texts'], ['OK Claude, what is 2 plus 2?', 'what is 2 plus 2?'], ['a Claude tomorrow', 'tomorrow'], ['Hey Claude take me to Menards', 'take me to Menards'], ['um hey Claude, close', 'close']]
+    for (const [t, rest] of yes) assert.equal(voice.afterWake(t), rest, t)
+    for (const t of ['', 'claude is great', 'they said hey claude', 'a quad of them', 'hey you', 'he called me yesterday', 'okay cool', 'hey Claudette hi']) assert.equal(voice.afterWake(t), undefined, t)
+  }],
+  ['voice: buttons are whole sentences, never words in passing', async () => {
+    m.collapse(); await m.refresh()
+    for (const [t, r] of [['Send it.', 'offer'], ['Yes', 'offer'], ['cancel', 'offer'], ['next', 'offer'], ['try again', 'dictate'], ['Reply', 'card'], ['ignore', 'card'], ['reply on my way', 'card'], ['open my texts', 'dash'], ['tomorrow please', 'dash'], ['call Sam', 'dash'], ['close', 'answer'], ['mark it done', 'tasks'], ['decline', 'call'], ['end directions', 'answer']] as const) assert.ok(voice.command(t, r), `${t} on ${r}`)
+    for (const [t, r] of [['yes I think we should send it tomorrow', 'offer'], ['did you send the email', 'offer'], ['yes', 'card'], ['send it', 'card'], ['call Bob', 'dash'], ['close', 'home'], ['no way that is great', 'offer'], ['I will reply later', 'card'], ['today was a good day', 'dash']] as const) assert.equal(voice.command(t, r), undefined, `${t} on ${r}`)
+  }],
+  ['voice: off, the mic stays shut', async () => { await wait(700); assert.equal(mic.open, 0); assert.equal(m.hintOn.get(), 0); assert.equal(voice.micDot.get(), 0) }],
+  ['voice: on, hands free from one end to the other', async () => {
+    mic.auto = false; phone.messages = []; phone.log.length = 0; phone.local.length = 0; voice.toggleVoice(); await until('ear', () => mic.open === 1); await until('dot', () => voice.micDot.get() > 0)
+    const talk = async (words: string, ms = 700) => { await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); await wait(350); phone.heard = words; mic.talk(ms); await wait(ms + 1500) }
+    await talk('and then we went to the store'); assert.equal(at(), 'home'); assert.ok(phone.local.length > 0 && phone.local.every(x => x), 'worked out on the phone only'); assert.ok(!phone.log.some(q => q.op === 'ask'), 'nothing goes to Claude')
+    await talk('texts'); assert.equal(at(), 'home', 'needs Hey Claude on the clock screen')
+    await talk('Hey Claude, tomorrow'); assert.equal(at(), 'calendar'); assert.match(m.calTitle.get(), /^Tomorrow/)
+    await talk('back'); assert.equal(at(), 'dash'); await talk('tasks'); assert.equal(at(), 'tasks'); await talk('close'); assert.equal(at(), 'home')
+    phone.messages = [{ key: 'v1', who: 'Ann', app: 'Messages', text: 'Where are you?', when: 90, gone: false }]; await m.refresh(); assert.equal(at(), 'card')
+    await talk('lovely weather today'); assert.equal(at(), 'card'); await talk('reply on my way'); assert.equal(at(), 'offer'); assert.equal(m.confirmText.get(), 'On my way'); assert.ok(!phone.log.some(q => q.op === 'reply'), 'not sent yet')
+    await talk('send it'); await until('sent', () => phone.log.some(q => q.op === 'reply' && q.text === 'On my way')); assert.equal(at(), 'home'); assert.equal(m.hint.get(), 'Sent to Ann'); assert.equal(m.hintOn.get(), 1)
+  }],
+  ['voice: a question goes to Claude, and what it offers waits for a yes', async () => {
+    phone.log.length = 0; const talk = async (words: string, ms = 700) => { await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); await wait(350); phone.heard = words; mic.talk(ms); await wait(ms + 1500) }
+    phone.ask = { state: 'done', answer: 'Add', draft: { kind: 'add', id: '', name: 'Eggs', text: 'Eggs' } }
+    await talk('Hey Claude, add eggs to my list', 3200); await until('offer', () => at() === 'offer'); assert.equal(phone.log.filter(q => q.op === 'ask').length, 1); assert.equal(phone.log.find(q => q.op === 'ask')!.q, 'add eggs to my list'); assert.ok(!phone.log.some(q => q.op === 'taskAdd'))
+    await wait(700); await talk('yes'); await until('added', () => phone.log.some(q => q.op === 'taskAdd' && q.title === 'Eggs')); await until('home', () => at() === 'home')
+    // "Hey Claude" alone opens the listening screen; a pause ends it and it goes straight on.
+    phone.ask = { state: 'done', answer: 'It is 4.' }; await talk('Hey Claude'); await until('listening', () => at() === 'dictate' && /Speak now/.test(m.dictText.get())); await wait(400); phone.heard = 'two plus two'; mic.talk(900); await until('answer', () => m.ansText.get() === 'It is 4.', 9000)
+    assert.equal(phone.log.filter(q => q.op === 'ask').pop()!.q, 'two plus two'); await talk('close'); assert.equal(at(), 'home')
+  }],
+  ['voice: dictating takes the mic over cleanly, however quickly', async () => {
+    for (const gap of [0, 5, 40, 320]) {
+      await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); m.press(); await wait(gap); m.press(); await until('ready', () => /Speak now/.test(m.dictText.get())); assert.equal(mic.open, 1); await wait(500); assert.equal(mic.open, 1, `the mic stays open after ${gap} ms`); m.collapse()
+    }
+    await until('ear again', () => mic.open === 1 && voice.micDot.get() > 0)
+  }],
+  ['voice: words begun before the question was up do not answer it', async () => {
+    m.press(); m.run('dash', 5); m.run('tasks', 2); assert.equal(at(), 'confirm'); voice.heard('yes', { at: Date.now() - 5000 }); await wait(100); assert.equal(at(), 'confirm'); voice.heard('no', { at: Date.now() + 1 }); assert.equal(at(), 'tasks'); m.collapse()
+  }],
+  ['voice: a mic that will not open is tried again; a phone that cannot do it says so', async () => {
+    voice.pace.retryMs = 200; mic.fail = 'busy'; await voice.setVoice(false); assert.equal(mic.open, 0); void voice.setVoice(true); await until('reason', () => /busy/.test(voice.voiceStatus.get())); mic.fail = ''; await until('ear', () => mic.open === 1)
+    phone.hearFail = 'on-device recognizer: not on this phone'; await wait(400); mic.talk(700); await until('told', () => /by itself yet/.test(voice.voiceStatus.get())); await until('shut', () => mic.open === 0); phone.hearFail = ''
+    await voice.setVoice(true); await until('ear', () => mic.open === 1); await wait(400); phone.heard = 'Hey Claude turn off voice control'; mic.talk(900); await until('off', () => voice.voiceLabel.get() === 'Voice control: off'); await until('shut', () => mic.open === 0); assert.equal(store.get('voice'), false); mic.auto = true
   }],
   ['the mic is never left open', async () => { await wait(300); assert.equal(mic.open, 0) }],
 ]

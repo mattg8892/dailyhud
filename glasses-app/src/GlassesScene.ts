@@ -6,10 +6,18 @@ import {
 } from './model'
 import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pvLine1, pvLine2, pvText, pvWho, strips, tones } from './model'
 import { noteKey } from './crown'
+import { hint, hintOn, pressed } from './model'
+import { micDot } from './voice'
 import { drawPlain, drawSheet } from './map'
 import { GLIDE_MS, MARKER, SHEET, WINDOW, ZOOM, mapOn, mapTurn, plainOn, plainPrint, prints, sheetOn, slideX, slideY } from './trip'
 
 const FULL = Dimension.percent(1.0)
+
+/** A button pressed through the glasses' own focus. */
+function tap(screen: Route, i: number): void {
+  pressed()
+  run(screen, i)
+}
 const DIM = 0x2ea646          // a dimmer green, for what matters less
 
 // RayNeo's own guide for this lens: one green on black, no filled blocks, text at least 18 px,
@@ -37,7 +45,7 @@ function Key(screen: Route, i: number, label: string | State<string>, width: num
     Space(height > 40 ? 4 : 1),
     Stack({}, []).style({ width: line, height: 4, borderRadius: 2, background: { normal: rings[screen][i], focused: GREEN } }),
     Stack({}, []).style({ width: line, height: 2, background: DIM }),
-  ]).style({ width, height, focusable: builtInFocus }).onClick(() => run(screen, i))
+  ]).style({ width, height, focusable: builtInFocus }).onClick(() => tap(screen, i))
 }
 
 // The orb: three ring layers of one picture. Live, the whole thing swells and each ring brightens
@@ -83,7 +91,7 @@ function Tile(i: number, top: State<string> | string | undefined, name: string, 
     Text({ str: name, maxLines: 1 }).style({ fontSize: 18, textColor: DIM }),
     Space(5),
     Stack({}, []).style({ width: Math.min(56, width - 12), height: 5, borderRadius: 3, background: { normal: rings.dash[i], focused: GREEN } }),
-  ]).style({ width, height: 84, focusable: builtInFocus }).onClick(() => run('dash', i))
+  ]).style({ width, height: 84, focusable: builtInFocus }).onClick(() => tap('dash', i))
 }
 
 // The time, date and temperature. The very same line, in the very same place, on the collapsed
@@ -245,14 +253,14 @@ function Item(i: number, width: number, fontSize: number, height: number): UI {
     Stack({ gravity: 'topEnd' }, [
       Text({ str: counts[i], maxLines: 1 }).style({ fontSize, textColor: tones[i] }),
     ]).style({ width: 36, height }),
-  ]).style({ width, height, focusable: builtInFocus }).onClick(() => run('dash', i))
+  ]).style({ width, height, focusable: builtInFocus }).onClick(() => tap('dash', i))
 }
 
 function CloseMark(): UI {
   return Column({ align: 'center' }, [
     Text({ str: '×', maxLines: 1 }).style({ height: 26, fontSize: 24, textColor: tones[6] }),
     Bar(6, 20),
-  ]).style({ width: 28, height: 30, focusable: builtInFocus }).onClick(() => run('dash', 6))
+  ]).style({ width: 28, height: 30, focusable: builtInFocus }).onClick(() => tap('dash', 6))
 }
 
 // A. The list down the left, and a roomy preview of the highlighted item beside it.
@@ -310,7 +318,7 @@ function StripItem(i: number, width: number): UI {
   return Column({ align: 'center' }, [
     Text({ str: strips[i], maxLines: 1 }).style({ height: 27, fontSize: 18, textColor: tones[i] }),
     Bar(i, width - 8),
-  ]).style({ width, height: 32, focusable: builtInFocus }).onClick(() => run('dash', i))
+  ]).style({ width, height: 32, focusable: builtInFocus }).onClick(() => tap('dash', i))
 }
 
 function Tick(): UI {
@@ -347,7 +355,7 @@ function OrbDash(): UI {
         Orb(96, false),
         Text({ str: 'Claude', maxLines: 1 }).style({ height: 36, fontSize: 28, textColor: tones[3] }),
         Bar(3, 92, 5),
-      ]).style({ width: 128, height: 168, focusable: builtInFocus }).onClick(() => run('dash', 3)),
+      ]).style({ width: 128, height: 168, focusable: builtInFocus }).onClick(() => tap('dash', 3)),
       Space(14),
       Column({}, [
         Space(4),
@@ -590,7 +598,8 @@ export class GlassesScene extends UIScene {
   protected override buildContent(): UI {
     this.setFocusWrapEnabled(true)
     enter()
-    return Navigation({ controller: nav }, {
+    return Stack({ gravity: 'topStart' }, [
+      Navigation({ controller: nav }, {
       home: Home,
       card: Card,
       alert: AlertCard,
@@ -612,6 +621,13 @@ export class GlassesScene extends UIScene {
       if (change.from?.name === 'dictate') void cancelDictation()
       if (change.from?.name === 'card' || change.from?.name === 'alert') cardLeft()
       enter()
-    }).style({ width: FULL, height: FULL })
+    }).style({ width: FULL, height: FULL }),
+      // Voice control's mark, in the empty edge on the right: dim while it listens, bright while it hears you.
+      Image({ res: '@mic.svg' }).style({ width: 12, height: 18, opacity: micDot, translateX: 526, translateY: 110 }),
+      // A short message along the bottom, for things done without a press.
+      Stack({}, [
+        Text({ str: hint, maxLines: 1 }).style({ fontSize: 20, textColor: GREEN }),
+      ]).style({ width: 508, height: 32, background: BLACK, borderRadius: 8, opacity: hintOn, translateX: 16, translateY: 182 }),
+    ]).style({ width: FULL, height: FULL })
   }
 }

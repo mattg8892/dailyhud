@@ -3,6 +3,7 @@ import { setKey } from './link'
 import { keysSeen } from './crown'
 import { dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
 import { updateWeather } from './weather'
+import { toggleVoice, voiceLabel, voiceStatus } from './voice'
 import { mapLabel, toggleMap, tripStatus } from './trip'
 
 const FULL = Dimension.percent(1.0)
@@ -62,6 +63,15 @@ export class PhoneScene extends UIScene {
         Text({ str: inboxTitle }).style({ width: FULL, fontSize: 16 }),
         Space(4),
         Text({ str: inboxText }).style({ width: FULL, fontSize: 18 }),
+        Space(20),
+        Text({ str: 'Voice control' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Button({ label: voiceLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 })
+          .onClick(() => toggleVoice()),
+        Space(4),
+        Text({ str: voiceStatus }).style({ width: FULL, fontSize: 13, textColor: 0x02c28d }),
+        Text({ str: 'Say "Hey Claude", then what you want: "texts", "tomorrow", "call Sam", "take me to…", or any question. When a screen is up, just say its button: "reply", "ignore", "next", "send it", "cancel", "back", "close". The crown keeps working.\n\nIt keeps the glasses\' mic open, so their battery will run down faster. What it hears is turned into words on your phone and dropped. Only what follows "Hey Claude", or an answer to Claude, is sent to Claude.' })
+          .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'Dashboard style' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
         Space(6),

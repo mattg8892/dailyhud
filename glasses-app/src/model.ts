@@ -25,6 +25,40 @@ function route(): Route {
 
 // ---- What each screen shows -------------------------------------------------
 
+// ---- Short messages ------------------------------------------------------------------
+//
+// The glasses only allow their own pop-up messages from a crown press. A press therefore gets a few ready
+// ahead of time, for use now or once something has finished. Anything done by voice uses this app's own
+// line at the bottom of the lens instead.
+
+export const hint = state('')
+export const hintOn = state(0)
+let hintTimer: ReturnType<typeof setTimeout> | undefined
+export function flash(message: string, ms = 2500): void {
+  put(hint, message)
+  put(hintOn, 1)
+  if (hintTimer) clearTimeout(hintTimer)
+  hintTimer = setTimeout(() => { put(hintOn, 0) }, ms)
+}
+
+let ready: Array<(message: string) => void> = []
+async function popUp(message: Promise<string>): Promise<void> { Toast.show(await message) }
+
+/** Call at every crown press or tap, first thing. */
+export function pressed(): void {
+  ready = []
+  for (let i = 0; i < 3; i++) {
+    const message = new Promise<string>(resolve => { ready.push(resolve) })
+    popUp(message).catch(() => undefined)
+  }
+}
+
+function tell(message: string): void {
+  const show = ready.shift()
+  if (show) show(message)
+  else flash(message)
+}
+
 /** Sets a value only when it changed, so an unchanged screen sends nothing to the glasses. */
 function put<T extends string | number | boolean>(s: State<T>, value: T): void {
   if (s.get() !== value) s.set(value)
@@ -145,6 +179,7 @@ function paint(): void {
 
 /** Call after any change of screen: the highlight starts on the first (main) button. */
 export function enter(start = 0): void {
+  screenAt = Date.now()
   setSeen(route() === 'home')
   selected = start
   mainButton = start
@@ -193,6 +228,7 @@ export function run(screen: Route, i: number): void {
 
 /** A crown press: the highlighted button, or the main button under built-in focus. */
 export function press(): void {
+  pressed()
   awake()
   run(route(), builtInFocus.get() ? mainButton : selected)
 }
@@ -330,7 +366,7 @@ function showPreview(): void {
 
 function openTexts(): void {
   if (messages.length === 0) {
-    Toast.show('No texts waiting')
+    tell('No texts waiting')
     return
   }
   index = 0
@@ -503,7 +539,7 @@ function openTasks(): void {
 function nextTask(): void {
   const n = info.today.tasks.length
   if (n < 2) {
-    Toast.show(n === 0 ? 'Nothing open' : 'That is the only one')
+    tell(n === 0 ? 'Nothing open' : 'That is the only one')
     return
   }
   taskIndex = (taskIndex + 1) % n
@@ -523,12 +559,12 @@ function dropTask(id: string): void {
 function askComplete(): void {
   const task: Task | undefined = info.today.tasks[taskIndex]
   if (!task) {
-    Toast.show('Nothing to complete')
+    tell('Nothing to complete')
     return
   }
   askConfirm('Mark this complete?', task.title, 'Complete', async () => {
     await taskDone(task.id)
-    Toast.show('Marked complete')
+    tell('Marked complete')
     dropTask(task.id)
     nav.pop()                                      // back to the Tasks card
     enter()
@@ -569,7 +605,7 @@ function openPeople(): void {
 function nextPerson(): void {
   const n = info.people.list.length
   if (n < 2) {
-    Toast.show(n === 0 ? 'No quick contacts yet' : 'That is the only one')
+    tell(n === 0 ? 'No quick contacts yet' : 'That is the only one')
     return
   }
   personIndex = (personIndex + 1) % n
@@ -580,11 +616,11 @@ function nextPerson(): void {
 function textTo(): void {
   const who = person()
   if (!who) {
-    Toast.show('No quick contacts yet')
+    tell('No quick contacts yet')
     return
   }
   if (!info.people.canText) {
-    Toast.show('On the phone: open DailyHUD, tap "Allow sending texts"')
+    tell('On the phone: open DailyHUD, tap "Allow sending texts"')
     return
   }
   target = { key: '', who: who.name, personId: who.id }
@@ -601,16 +637,16 @@ function textTo(): void {
 function askCall(): void {
   const who = person()
   if (!who) {
-    Toast.show('No quick contacts yet')
+    tell('No quick contacts yet')
     return
   }
   if (!info.people.canCall) {
-    Toast.show('On the phone: open DailyHUD, tap "Allow phone calls"')
+    tell('On the phone: open DailyHUD, tap "Allow phone calls"')
     return
   }
   askConfirm(`Call ${who.name}?`, 'Your phone places the call.', 'Call', async () => {
     await dialPerson(who.id)
-    Toast.show(`Calling ${who.name}`)
+    tell(`Calling ${who.name}`)
     collapse()
   })
 }
@@ -777,19 +813,19 @@ function offerDraft(draft: Draft): void {
   } else if (kind === 'stop') {
     askOffer('End directions?', tripName() || draft.name, 'End', async () => {
       await endTrip()
-      Toast.show('Directions ended')
+      tell('Directions ended')
       collapse()
     }, again)
   } else if (kind === 'call') {
     askOffer(`Call ${draft.name}?`, 'Your phone places the call.', 'Confirm', async () => {
       await dialPerson(draft.id)
-      Toast.show(`Calling ${draft.name}`)
+      tell(`Calling ${draft.name}`)
       collapse()
     }, again)
   } else if (kind === 'done') {
     askOffer('Mark this complete?', draft.name, 'Confirm', async () => {
       await taskDone(draft.id)
-      Toast.show('Marked complete')
+      tell('Marked complete')
       dropTask(draft.id)
       collapse()
       void refresh()
@@ -797,14 +833,14 @@ function offerDraft(draft: Draft): void {
   } else if (kind === 'add') {
     askOffer('Add this to your tasks?', draft.text, 'Confirm', async () => {
       await taskAdd(draft.name, draft.due ?? '', draft.urgent === true)
-      Toast.show('Added')
+      tell('Added')
       collapse()
       void refresh()
     }, again)
   } else if (kind === 'change') {
     askOffer('Change this task?', draft.text, 'Confirm', async () => {
       await taskChange(draft.id, draft.due ?? '', draft.urgent === true)
-      Toast.show('Changed')
+      tell('Changed')
       collapse()
       void refresh()
     }, again)
@@ -813,14 +849,14 @@ function offerDraft(draft: Draft): void {
     const where = draft.calendar ? ` (${clip(draft.calendar, 20)})` : ''
     askOffer(draft.both ? `Add to calendar${where} and tasks?` : `Add to calendar${where}?`, draft.text, 'Confirm', async () => {
       await eventAdd(draft)
-      Toast.show(draft.both ? 'On your calendar and tasks' : 'On your calendar')
+      tell(draft.both ? 'On your calendar and tasks' : 'On your calendar')
       collapse()
       void refresh()
     }, again)
   } else if (kind === 'reply') {
     askOffer(`Reply to ${draft.name}?`, draft.text, 'Send', async () => {
       await sendReply(draft.id, draft.text)
-      Toast.show(`Sent to ${draft.name}`)
+      tell(`Sent to ${draft.name}`)
       markAnswered(draft.id)
       collapse()
       void refresh()
@@ -828,7 +864,7 @@ function offerDraft(draft: Draft): void {
   } else {
     askOffer(`Text ${draft.name}?`, draft.text, 'Send', async () => {
       await textPerson(draft.id, draft.text)
-      Toast.show(`Sent to ${draft.name}`)
+      tell(`Sent to ${draft.name}`)
       collapse()
     }, () => redoDraft(draft))
   }
@@ -860,7 +896,7 @@ function offerPlace(again: () => void): void {
 function askEndTrip(): void {
   askConfirm('End directions?', tripName(), 'End', async () => {
     await endTrip()
-    Toast.show('Directions ended')
+    tell('Directions ended')
     collapse()
   })
 }
@@ -918,10 +954,10 @@ async function addDictatedTask(text: string): Promise<void> {
     const at = info.today.tasks.findIndex(t => t.title === said)
     if (at >= 0) taskIndex = at
     showTasks()
-    Toast.show('Task added')
+    tell('Task added')
   } catch (error) {
     put(dictStatus, 'Not added. Add again?')
-    Toast.show(explain(error))
+    tell(explain(error))
   } finally {
     sending = false
   }
@@ -1007,9 +1043,9 @@ function leaveCall(): void {
 async function actOnCall(action: 'answer' | 'decline'): Promise<void> {
   try {
     await callAction(action)
-    Toast.show(action === 'answer' ? 'Answered on your phone' : 'Declined')
+    tell(action === 'answer' ? 'Answered on your phone' : 'Declined')
   } catch (error) {
-    Toast.show(explain(error))
+    tell(explain(error))
   }
   leaveCall()
 }
@@ -1252,9 +1288,9 @@ async function ignoreCard(): Promise<void> {
   if (!m) return
   try {
     await ignoreMessage(m.key)
-    Toast.show('Ignored. Still on your phone.')
+    tell('Ignored. Still on your phone.')
   } catch (error) {
-    Toast.show(explain(error))
+    tell(explain(error))
   }
   await refreshAfterChange()
 }
@@ -1736,7 +1772,7 @@ function nextMessage(): void {
   else if (messages.length > 1) index = (index + 1) % messages.length
   else if (pages.length > 1) page = 0
   else {
-    Toast.show('No other messages')
+    tell('No other messages')
     return
   }
   showInbox()
@@ -1747,17 +1783,17 @@ function nextMessage(): void {
 async function ignoreCurrent(): Promise<void> {
   const m = messages[index]
   if (!m) {
-    Toast.show('No message to ignore')
+    tell('No message to ignore')
     return
   }
   try {
     await ignoreMessage(m.key)
-    Toast.show('Ignored. Still on your phone.')
+    tell('Ignored. Still on your phone.')
     index = 0
     await refresh()
     if (route() === 'inbox') enter()
   } catch (error) {
-    Toast.show(explain(error))
+    tell(explain(error))
   }
 }
 
@@ -1765,7 +1801,7 @@ async function ignoreCurrent(): Promise<void> {
 function aim(): boolean {
   const m = messages[index]
   if (!m) {
-    Toast.show('No message to reply to')
+    tell('No message to reply to')
     return false
   }
   target = m
@@ -1828,7 +1864,7 @@ function askToSend(text: string): void {
   pending = text
   askConfirm(`Send to ${to.who}?`, text, 'Send', async () => {
     await sendReply(to.key, text)
-    Toast.show(`Sent to ${to.who}`)
+    tell(`Sent to ${to.who}`)
     markAnswered(to.key)
     pending = ''
     target = undefined
@@ -1849,7 +1885,7 @@ async function confirmGo(): Promise<void> {
     await onYes()
   } catch (error) {
     put(confirmTitle, title)
-    Toast.show(explain(error))
+    tell(explain(error))
   } finally {
     sending = false
   }
@@ -1862,6 +1898,71 @@ async function confirmGo(): Promise<void> {
 // session starts right away. Listening stops after PAUSE_MS of real silence, or on a press. While it listens the lens
 // shows only a slow moving bar and a word count, never the words: you read them once you are done.
 
+// ---- Voice control ----------------------------------------------------------------
+//
+// voice.ts listens and decides what was meant. What it can do here is the same as the crown can.
+let hands = false                 // voice control is on
+export function setHands(on: boolean): void { hands = on }
+/** True while the mic is needed for dictating, or a dictation is being worked out. */
+export function micBusy(): boolean { return listening || transcribing || rec !== undefined }
+let screenAt = 0
+/** When the screen that is up came up: words begun before that were not meant for it. */
+export function screenSince(): number { return screenAt }
+export function screen(): Route { return route() }
+
+function fromDash(open: () => void): void { collapse(); openDash(); open() }
+
+/** Everything a spoken command can set off, besides the buttons on screen. */
+export const spoken = {
+  start(): void { ready = []; awake() },
+  dash(): void { collapse(); openDash() },
+  texts(): void { fromDash(openTexts) },
+  today(): void { fromDash(() => openCalendar('today')) },
+  tomorrow(): void { fromDash(() => openCalendar('tomorrow')) },
+  tasks(): void { fromDash(openTasks) },
+  people(): void { fromDash(openPeople) },
+  close(): void {
+    if (onCard()) { if (card?.alert) closeAlert(); else dropCard() } else if (route() === 'call') leaveCall(); else collapse()
+  },
+  endTrip(): void { if (tripName()) { collapse(); askEndTrip() } else tell('No directions are running') },
+  /** "Hey Claude" and nothing more: the listening screen. */
+  listen(): void { if (route() !== 'answer') { collapse(); openDash() } openAsk() },
+  /** "Hey Claude" and a question. */
+  ask(question: string): void {
+    if (route() !== 'answer') collapse()
+    stopFollow()
+    convo = undefined
+    tasking = false
+    target = undefined
+    askFresh = route() !== 'answer'
+    answerUnder = route() === 'answer'
+    asking = true
+    nav.push('dictate')                            // submitAsk takes the listening screen down again
+    void submitAsk(question)
+  },
+  /** The contact with this name (first name or whole), by its place in the list; -1 when none or several fit. */
+  contact(name: string): number {
+    const want = name.toLowerCase().trim()
+    const list = info.people.list
+    const whole = list.findIndex(p => p.name.toLowerCase() === want)
+    if (whole >= 0) return whole
+    const first = list.filter(p => p.name.toLowerCase().split(' ')[0] === want)
+    return first.length === 1 ? list.indexOf(first[0]) : -1
+  },
+  call(i: number): void { fromDash(openPeople); personIndex = i; showPeople(); askCall() },
+  text(i: number): void { fromDash(openPeople); personIndex = i; showPeople(); textTo() },
+  /** "Reply on my way", with a text on screen: offered for a "send it". */
+  reply(words: string): boolean {
+    const m = onCard() ? messages.find(x => x.key === card?.key) : route() === 'inbox' ? messages[index] : undefined
+    if (!m) return false
+    if (onCard()) dropCard()
+    offerDraft({ kind: 'reply', id: m.key, name: m.who, text: words.charAt(0).toUpperCase() + words.slice(1) })
+    return true
+  },
+  moreToRead(): boolean { return ansNext.get() === 'Read on' },
+}
+
+const HANDS_PAUSE_MS = 2200   // with voice control on, a shorter silence ends listening
 const PAUSE_MS = 5000         // five quiet seconds after you have said something ends listening
 const FIRST_WAIT_MS = 10000   // time allowed to start talking
 const MAX_LISTEN_MS = 120000  // and it never listens longer than two minutes
@@ -1940,9 +2041,9 @@ function showDictation(): void {
     // Bluetooth link carries only your voice.
     if (listenContext) {
       // Answering Claude, or redoing a message: what you are answering stays up while you talk.
-      put(dictStatus, cued ? 'Speak now. 5 quiet seconds ends it.' : 'Get ready…')
+      put(dictStatus, cued ? `Speak now. ${hands ? 'A pause ends it.' : '5 quiet seconds ends it.'}` : 'Get ready…')
       put(dictText, clip(listenContext, PAGE_CHARS + 15))
-    } else put(dictText, cued ? 'Speak now.\nStops after 5 quiet seconds, or press.' : 'Get ready…')
+    } else put(dictText, cued ? (hands ? 'Speak now.\nStops when you pause.' : 'Speak now.\nStops after 5 quiet seconds, or press.') : 'Get ready…')
     return
   }
   // Three lines fit. A longer message is shown whole, from the top, and scrolls like an incoming
@@ -2221,7 +2322,7 @@ async function beginRecording(my: number): Promise<void> {
         return
       }
       const done = now - listenStart > MAX_LISTEN_MS ||
-        (rec.voiced() ? now - rec.lastVoiceAt() > PAUSE_MS : now - listenStart > NO_VOICE_MS)
+        (rec.voiced() ? now - rec.lastVoiceAt() > (hands ? HANDS_PAUSE_MS : PAUSE_MS) : now - listenStart > NO_VOICE_MS)
       if (done) void quietEnd()
     }, 250)
   } catch (error) {
@@ -2277,6 +2378,8 @@ async function endRecording(): Promise<void> {
   convo = undefined
   review(problem ? 'Could not get your words. Try Retry.' : '')
   if (problem) put(dictText, clip(problem, PAGE_CHARS))
+  // Hands free, a question goes straight to Claude: anything it leads to is still asked about first.
+  else if (hands && asking && !tasking && kept && route() === 'dictate') void submitAsk(kept)
 }
 
 async function startDictation(): Promise<void> {
@@ -2393,11 +2496,11 @@ async function useDictation(): Promise<void> {
     return
   }
   if (transcribing) {
-    Toast.show('Still working out your words…')
+    tell('Still working out your words…')
     return
   }
   if (!kept) {
-    Toast.show('Nothing heard. Try Retry.')
+    tell('Nothing heard. Try Retry.')
     return
   }
   // The same button was just pressed to stop listening: ignore a press that lands as the words appear.
@@ -2416,7 +2519,7 @@ async function sendDictated(text: string): Promise<void> {
   try {
     if (to.personId) await textPerson(to.personId, text)
     else await sendReply(to.key, text)
-    Toast.show(`Sent to ${to.who}`)
+    tell(`Sent to ${to.who}`)
     if (!to.personId) markAnswered(to.key)
     pending = ''
     target = undefined
@@ -2424,7 +2527,7 @@ async function sendDictated(text: string): Promise<void> {
     void refresh()
   } catch (error) {
     dictStatus.set(`To ${to.who}: not sent. Send again?`)
-    Toast.show(explain(error))
+    tell(explain(error))
   } finally {
     sending = false
   }
@@ -2513,7 +2616,7 @@ function paintAnsNext(): void {
 function answerMore(): void {
   stopFollow()                                    // a press means "I am reading": do not open the mic on me
   if (thinking) {
-    Toast.show('Still thinking…')
+    tell('Still thinking…')
     return
   }
   // Goes by what the button says, so a press as it changes never closes a text still being read.

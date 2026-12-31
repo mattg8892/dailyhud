@@ -38,21 +38,22 @@ export class TcpSocket {
 }
 let onFrame: ((f: unknown) => void) | undefined
 let feeding: ReturnType<typeof setInterval> | undefined
-export const mic = { speakMs: 1500, open: 0 }
+export const mic = { speakMs: 1500, open: 0, auto: true, loudUntil: 0, fail: '', talk(ms = 900) { mic.loudUntil = Date.now() + ms } }
 export const audioCapture = {
   capabilities: async () => ({ available: true, sources: [{ kind: 'glasses', channelId: 'microphone.asr', sampleRate: 16000, channels: 1, format: 'pcm16' }] }),
   onBinaryData: (f: (x: unknown) => void) => { onFrame = f; return () => { onFrame = undefined } },
   onData: () => () => undefined, onError: () => () => undefined, onSourceChanged: () => () => undefined,
   startStream: async () => {
+    if (mic.fail) throw new Error(mic.fail)
     mic.open++
     const began = Date.now(); let offset = 0
     feeding = setInterval(() => {
-      const loud = Date.now() - began > 300 && Date.now() - began < 300 + mic.speakMs
+      const loud = Date.now() < mic.loudUntil || mic.auto && Date.now() - began > 300 && Date.now() - began < 300 + mic.speakMs
       const n = 1600; const b = new Uint8Array(n * 2)
       for (let i = 0; i < n; i++) { const v = Math.round(Math.sin(i / 5) * (loud ? 6000 : 30)) & 0xffff; b[i * 2] = v & 255; b[i * 2 + 1] = v >> 8 }
       onFrame?.({ sampleOffset: offset, channels: 1, sampleRate: 16000, bytes: b }); offset += n
     }, 100)
     return { delivery: 'binary', streaming: true, dropped: [] }
   },
-  stopStream: async () => { if (feeding) clearInterval(feeding); feeding = undefined; mic.open--; return {} },
+  stopStream: async () => { if (feeding) { clearInterval(feeding); mic.open-- } feeding = undefined; return {} },
 }

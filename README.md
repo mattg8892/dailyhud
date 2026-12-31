@@ -14,6 +14,7 @@ iPhone is not supported: it does not let an app see or answer other apps' notifi
 ## What it does
 
 - Shows new texts and lets you answer by voice. Text or call your starred contacts.
+- Optional voice control, off until you turn it on: say "Hey Claude" and what you want, or just say the button on screen.
 - Keeps a task list, added by voice or on the phone.
 - Shows today's and tomorrow's calendar.
 - Turn-by-turn directions with a mini map, started by voice, by typing a place, or by dropping a pin on a map in the phone app, using **your own free TomTom API key**. Or the next turn from Google Maps, without a map.
@@ -37,7 +38,9 @@ What leaves the phone:
 | OpenFreeMap | Directions are running, or the Go map is open | Which squares of map to load, for the area you are in or looking at |
 | GitHub | About once a day, when you open the phone app | A request for the latest version number |
 
-Speech is turned into words by your phone's own speech recognizer, which may use its maker's service. Texts and calls go through your phone and carrier as usual.
+With voice control on, the glasses' microphone stays open. What it hears is turned into words by the recognizer on the phone itself, never an online one, and then dropped. Only what follows "Hey Claude", or an answer to Claude, is sent to Anthropic.
+
+Other speech is turned into words by your phone's own speech recognizer, which may use its maker's service. Texts and calls go through your phone and carrier as usual.
 
 ## Building
 

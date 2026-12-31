@@ -14,8 +14,8 @@ android {
         applicationId 'io.github.mattg8892.dailyhud'
         minSdk 29
         targetSdk 34
-        versionCode 9
-        versionName '0.7.0'
+        versionCode 10
+        versionName '0.9.0'
     }
 
     signingConfigs {

@@ -340,8 +340,8 @@ export async function sendAudio(id: string, seq: number, data: string): Promise<
   if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'The phone app refused the audio'))
 }
 
-export async function startTranscribe(id: string, parts: number): Promise<void> {
-  const reply = await call({ op: 'transcribe', id, parts }, 6000)
+export async function startTranscribe(id: string, parts: number, local = false): Promise<void> {
+  const reply = await call({ op: 'transcribe', id, parts, local }, 6000)
   if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not start transcribing'))
 }
 

@@ -3,6 +3,7 @@ import { waitChange } from './link'
 import { GlassesScene } from './GlassesScene'
 import { loadCrownMode, loadDashStyle, loadMic, loadOrb, startOrb, loadBell, loadScroll, loadTextSize, loadTop, nav, refresh, refreshAfterChange, setTemperature, tick, weatherStatus } from './model'
 import { watchWeather } from './weather'
+import { loadVoice } from './voice'
 import { loadMap } from './trip'
 import { PhoneScene } from './PhoneScene'
 
@@ -26,6 +27,7 @@ export async function main(argv: string[]): Promise<void> {
     }
   }
   tick()
+  try { await loadVoice() } catch { /* first run: off */ }
   watchWeather(setTemperature, status => weatherStatus.set(status))
   await refresh()
   // Ask the phone app what is new every two seconds, and keep the clock right. This stays on the

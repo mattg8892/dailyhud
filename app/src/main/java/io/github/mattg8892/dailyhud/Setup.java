@@ -68,6 +68,7 @@ final class Setup {
         boolean mic = Transcriber.allowed(a);
         c = card("3. Your voice", mic, mic ? "On. What you say into the glasses is turned into words by this phone."
                 : "Android asks for microphone permission before an app may turn speech into words. DailyHUD uses the glasses' mic, not the phone's.");
+        note(c, "Voice control (off until you turn it on, on the DailyHUD page in the RayNeo app) keeps the glasses' mic open and listens for \"Hey Claude\". What it hears is turned into words on this phone only and then dropped. Only what you say after \"Hey Claude\", or while answering Claude, goes to Anthropic.");
         if (!mic) add(c, "Allow microphone", true, () -> ask(Manifest.permission.RECORD_AUDIO));
 
         boolean key = ClaudeKey.isSet(a);

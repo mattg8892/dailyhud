@@ -82,7 +82,8 @@ final class Transcriber {
     }
 
     /** Starts transcribing the recording. The result is read with snapshot(). */
-    static synchronized String start(Context context, String recording, int expectedParts) {
+    static synchronized String start(Context context, String recording, int expectedParts, boolean local) {
+        jobLocal = local;
         if (!recording.equals(id)) return "The phone app does not have that recording.";
         if (parts.size() < expectedParts) return "Only " + parts.size() + " of " + expectedParts + " pieces arrived.";
         final Context app = context.getApplicationContext();
@@ -98,7 +99,7 @@ final class Transcriber {
         size = 0;
         if (whole.length < RATE / 2) return fail("The recording was too short.");
         // The recording is cut at every pause and each stretch of speech is transcribed by itself (see split).
-        final java.util.List<byte[]> pieces = split(whole);
+        final java.util.List<byte[]> pieces = jobLocal ? java.util.Collections.singletonList(whole) : split(whole);
         long kept = 0;
         for (byte[] p : pieces) kept += p.length;
         state = "working";
@@ -114,6 +115,14 @@ final class Transcriber {
         new Handler(Looper.getMainLooper()).post(() -> recognize(app, my, pieces.get(0), 0, ""));
         return null;
     }
+
+    // Voice control listens all the time, so what it hears is only ever turned into words on this phone:
+    // no other recognizer is tried, nothing goes to Claude for tidying, and no record is kept.
+    private static boolean jobLocal;
+    private static final int LOCAL_WAYS = 2;
+    private static final ArrayList<String> EXPECTED = new ArrayList<>(java.util.Arrays.asList("Hey Claude", "Claude", "texts", "tasks", "today", "tomorrow", "people",
+            "reply", "ignore", "send it", "confirm", "cancel", "next", "go back", "close", "read on", "dashboard"));
+    private static synchronized boolean local() { return jobLocal; }
 
     // The recording being transcribed, one stretch of speech at a time.
     private static Context jobApp;
@@ -203,7 +212,7 @@ final class Transcriber {
     private static String fail(String why) {
         state = "error";
         detail = why;
-        lastSummary = "Last transcription failed: " + why;
+        if (!jobLocal) lastSummary = "Last transcription failed: " + why;
         return null;                                           // the glasses read the reason from snapshot()
     }
 
@@ -216,7 +225,7 @@ final class Transcriber {
 
     private static void next(Context app, int my, byte[] pcm, int attempt, String trail, String why) {
         String soFar = trail + (trail.isEmpty() ? "" : " | ") + why;
-        if (attempt + 1 < WAYS.length) {
+        if (attempt + 1 < (local() ? LOCAL_WAYS : WAYS.length)) {
             new Handler(Looper.getMainLooper()).postDelayed(() -> recognize(app, my, pcm, attempt + 1, soFar), 350);
         } else {
             finish(my, false, "", soFar);
@@ -247,7 +256,7 @@ final class Transcriber {
         // A few words ("confirm", "yes send it") are used as they are. Anything longer is tidied by
         // Claude first: numbers as digits, punctuation, obvious mis-hearings. If that cannot be done
         // within a few seconds, the recognizer's own words are used.
-        if (raw.trim().split("\\s+").length < 4) { deliver(my, raw, ""); return; }
+        if (jobLocal || raw.trim().split("\\s+").length < 4) { deliver(my, raw, ""); return; }
         final Context app = jobApp;
         Thread t = new Thread(() -> {
             String clean = raw;
@@ -276,6 +285,7 @@ final class Transcriber {
         state = any ? "done" : "error";
         text = words;
         detail = jobNote + (how.isEmpty() ? "" : "\n" + how);
+        if (jobLocal) { detail = any ? "" : jobNote.toString(); return; }
         lastSummary = (any ? "Last transcription worked: " : "Last transcription failed: ") + detail;
     }
 
@@ -377,6 +387,10 @@ final class Transcriber {
                 if (heard.length() > 0) { end("stopped with error " + error); return; }
                 if (over[0]) return;
                 long read = written[0];
+                if (wantOnDevice && error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE && Build.VERSION.SDK_INT >= 33) {
+                    // The offline English pack is missing: ask Android to fetch it, for next time.
+                    try { recognizer.triggerModelDownload(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")); } catch (RuntimeException ignored) { /* not on this phone */ }
+                }
                 close[0].run();
                 String why = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ? "Android refused it microphone access (error 9)"
                         : error == SpeechRecognizer.ERROR_NO_MATCH ? "no words (error 7)"
@@ -402,6 +416,7 @@ final class Transcriber {
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE);
+        if (local() && Build.VERSION.SDK_INT >= 33) intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, EXPECTED);
         // Keep going through pauses until the recording itself ends.
         if (segmented) intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE);
         try {
@@ -419,6 +434,6 @@ final class Transcriber {
             close[0].run();
             if (!got.isEmpty() && readAll) finish(my, true, got, (trail.isEmpty() ? "" : trail + " | ") + "WORKED: " + which + ", " + seconds + ", stopped at the time limit");
             else next(app, my, pcm, attempt, trail, which + ": no result in " + (TIMEOUT_MS / 1000) + " s, read " + written[0] + " of " + pcm.length + " bytes");
-        }, TIMEOUT_MS);
+        }, local() ? 7000 : TIMEOUT_MS);
     }
 }

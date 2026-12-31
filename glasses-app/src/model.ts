@@ -53,7 +53,9 @@ export function pressed(): void {
   }
 }
 
+let told = ''                     // the last short message, for a conversation to pick up on
 function tell(message: string): void {
+  told = message
   const show = ready.shift()
   if (show) show(message)
   else flash(message)
@@ -766,6 +768,7 @@ let offerRetry: (() => void) | undefined
 
 /** Cancel, anywhere in a conversation with Claude: drop it and go back to the dashboard. */
 function cancelConvo(): void {
+  if (talking && route() === 'offer') { nav.pop(); talkOn('Cancelled. Anything else?'); return }
   collapse()
   openDash()
 }
@@ -804,6 +807,7 @@ function askOffer(title: string, text: string, yes: string, action: () => Promis
 /** What Claude proposed from a spoken request: shown for a press, never done on its own. */
 function offerDraft(draft: Draft): void {
   const kind = draft.kind ?? 'text'
+  offerGoesOn = kind !== 'go' && kind !== 'stop' && kind !== 'call'
   // Retry on a message dictates it again for the same person. Retry on anything else starts the request over.
   const again = (): void => {
     nav.pop()
@@ -1053,6 +1057,7 @@ async function actOnCall(action: 'answer' | 'decline'): Promise<void> {
 
 /** Back to the clock in the corner. Texts that are still waiting keep the bell lit. */
 export function collapse(): void {
+  talking = false
   clearCard()
   void cancelDictation()
   askRun++
@@ -1882,9 +1887,13 @@ async function confirmGo(): Promise<void> {
   stopFollow()
   sending = true
   const title = confirmTitle.get()
+  // Doing what was asked does not end a conversation. Driving off or making a call does.
+  const goesOn = talking && route() === 'offer' && offerGoesOn
+  told = ''
   put(confirmTitle, 'Working…')
   try {
     await onYes()
+    if (goesOn) talkOn(`${told || 'Done'}. Anything else?`)
   } catch (error) {
     put(confirmTitle, title)
     tell(explain(error))
@@ -1904,7 +1913,21 @@ async function confirmGo(): Promise<void> {
 //
 // voice.ts listens and decides what was meant. What it can do here is the same as the crown can.
 let hands = false                 // voice control is on
-export function setHands(on: boolean): void { hands = on }
+export function setHands(on: boolean): void { hands = on; if (!on) talking = false }
+
+// A conversation: with voice control on, Claude's answer stays up and the mic keeps listening, so the next
+// thing said simply goes on from there. It ends with "that is all", or when nothing is said for a while.
+let talking = false
+let offerGoesOn = false
+const TALK_TITLE = 'Claude  ·  say "that is all" to end'
+
+/** Back to the conversation, with something short from this app instead of from Claude. */
+function talkOn(text: string): void {
+  if (route() !== 'answer') { if (route() !== 'home') collapse(); nav.push('answer') }
+  talking = true
+  enter()
+  showAnswer(TALK_TITLE, text)
+}
 /** True while the mic is needed for dictating, or a dictation is being worked out. */
 export function micBusy(): boolean { return listening || transcribing || rec !== undefined }
 let screenAt = 0
@@ -1927,10 +1950,20 @@ export const spoken = {
     if (onCard()) { if (card?.alert) closeAlert(); else dropCard() } else if (route() === 'call') leaveCall(); else collapse()
   },
   endTrip(): void { if (tripName()) { collapse(); askEndTrip() } else tell('No directions are running') },
+  /** In a conversation: whether what is said next is meant for Claude, and whether Claude just asked something. */
+  talk(): { on: boolean; asked: boolean } {
+    const here = route()
+    return { on: talking && !thinking && !sending && (here === 'answer' || here === 'offer'), asked: here === 'answer' && ansFull.includes('?') && !/Anything else\?$/.test(ansFull) }
+  },
+  /** Someone is speaking: do not shrink the screen under them. */
+  stay(): void { if (route() !== 'home' && !onCard()) awake() },
+  /** "That is all." */
+  done(): void { stopFollow(); collapse() },
   /** "Hey Claude" and nothing more: the listening screen. */
   listen(): void { if (route() !== 'answer') { collapse(); openDash() } openAsk() },
   /** "Hey Claude" and a question. */
   ask(question: string): void {
+    if (talking && route() === 'offer') nav.pop()        // "make it seven instead": the offer goes, the conversation stays
     if (route() !== 'answer') collapse()
     stopFollow()
     convo = undefined
@@ -2650,6 +2683,7 @@ function pause(ms: number): Promise<void> {
 async function submitAsk(question: string): Promise<void> {
   const my = ++askRun
   thinking = true
+  talking = hands
   void cancelDictation()
   nav.pop()                                   // leave the dictation screen
   if (!answerUnder) nav.push('answer')
@@ -2702,11 +2736,12 @@ async function submitAsk(question: string): Promise<void> {
   }
   thinking = false
   if (title === 'Claude' && !drafted) { lastAnswer = text.replace(/\s+/g, ' ').trim(); lastAnswerAt = Date.now() }
-  showAnswer(title, text)
+  screenAt = Date.now()                       // words begun before the answer was up are not a reply to it
+  showAnswer(talking && title === 'Claude' ? TALK_TITLE : title, text)
   awake()
   // "Text my wife..." comes back as a draft: put it up with Send and Cancel. Cancel returns here.
   if (drafted && route() === 'answer') offerDraft(drafted)
-  else if (title === 'Claude' && micMode === 'record' && route() === 'answer' && /\?\s*$/.test(text) && text.length <= 200) {
+  else if (title === 'Claude' && !talking && micMode === 'record' && route() === 'answer' && /\?\s*$/.test(text) && text.length <= 200) {
     // Claude asked something back: after a moment to read it, the mic opens for the answer.
     // The question stays up on the listening screen, so there is no need to wait for it to be
     // read first: waiting only meant the first words were said before the mic was open.

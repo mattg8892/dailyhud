@@ -7,7 +7,7 @@
 // to Claude's own question) goes on to Claude; everything else is dropped on the spot.
 import { state, storage } from 'rapp'
 import { flash, micBusy, run, screen, screenSince, setHands, spoken, type Route } from './model'
-import { openEar, wordsIn, type Speech } from './recorder'
+import { openEar, QUIET_MS, wordsIn, type Speech } from './recorder'
 
 export const voiceLabel = state('Voice control: off')
 export const voiceStatus = state('')
@@ -78,7 +78,7 @@ export function wakeProblem(text: string): string {
 
 function paintWake(): void {
   put(wakeText, wakeName())
-  put(voiceHelp, `Say "${wakeName()}", then what you want: "texts", "tomorrow", "call Sam", "take me to…", or any question. When a screen is up, just say its button: "reply", "ignore", "next", "send it", "cancel", "back", "close". The crown keeps working.`)
+  put(voiceHelp, `Say "${wakeName()}", then what you want: "texts", "tomorrow", "call Sam", "take me to…", or any question. After Claude answers, just keep talking; say "that is all", "thank you" or "I'm done" to end. When a screen is up, just say its button: "reply", "ignore", "next", "send it", "cancel", "back", "close". The crown keeps working.`)
 }
 function put(s: { get(): string; set(v: string): void }, v: string): void { if (s.get() !== v) s.set(v) }
 paintWake()
@@ -210,18 +210,53 @@ function obey(act: Act): void {
   try { act() } catch (error) { voiceStatus.set(`Voice control: ${String((error as Error)?.message ?? error)}`) }
 }
 
+// Ways to end a conversation. A plain "okay" or "cool" is not one: people say those while they listen.
+const LEAD = '(?:(?:ok|okay|no|nope|yes|yeah|yep|alright|all right|great|perfect|cool|awesome|good|nice|got it|well|and|thanks|thank you) )*'
+const TAIL = '(?: (?:for now|for today|thanks|thank you|then|buddy|claude|so much|very much|a lot|for your help|for the help|i needed|i need))*'
+const ENDS = [
+  '(?:that is|thats|that will be|thatll be|that was) (?:all|it|everything)', '(?:that will|thatll) do(?: it)?',
+  '(?:im|i am|were|we are) (?:all )?(?:done|good|finished|all set|set)(?: here)?', 'all (?:done|set|good)',
+  'thanks', 'thank you', 'many thanks', 'appreciate it', 'i appreciate it', 'nothing else', 'nothing more', 'no more questions',
+  'goodbye', 'good bye', 'bye', 'bye bye', 'see you(?: later)?', 'see ya', 'talk to you later', 'good ?night', 'over and out', 'end (?:the )?(?:conversation|chat)',
+]
+const ALL = new RegExp(`^${LEAD}(?:${ENDS.join('|')})${TAIL}$`)
+/** "That is all", "thank you", "goodbye": the conversation is over. */
+export function isAll(text: string): boolean { return ALL.test(tidy(text)) }
+
+const NODS = /^(?:(?:ok|okay|cool|nice|great|perfect|awesome|good|got it|alright|all right|wow|huh|hm+|uh|um|oh|ah|yeah|yes|yep|right|sure|i see|interesting) ?)+$/
+const LEAVE = /^(close|close it|close that|exit|dismiss|cancel|stop|never ?mind|forget it)$/
+
+/** In a conversation, what is said goes to Claude unless it is plainly for the screen. */
+function reply(text: string, here: Route, asked: boolean): Act | undefined {
+  const t = tidy(text)
+  if (LEAVE.test(t) && here === 'answer') return () => spoken.done()
+  // Claude asked something: "tomorrow", "no" and "yes" are the answer to it, not commands.
+  if (asked) return t ? () => spoken.ask(text.trim()) : undefined
+  const act = here === 'answer' && NO.test(t) ? () => spoken.done() : command(text, here)
+  if (act) return act
+  if (!t || NODS.test(t)) return undefined               // "okay, cool" needs no answer
+  // With something waiting for a yes, only a real sentence changes it ("make it seven instead").
+  if (here === 'offer' && t.split(' ').length < 3) return undefined
+  return () => spoken.ask(text.trim())
+}
+
 /** The words of a finished stretch of speech. */
 export function heard(text: string, s: { at: number }, here: Route = screen()): void {
   const rest = afterWake(text)
   if (rest === undefined) {
     // Without "Hey Claude": only a button of a screen that was already up when the words began.
     if (here === 'home' || s.at < screenSince()) return
-    const act = command(text, here)
+    if (isAll(text)) { obey(() => spoken.done()); return }
+    const talk = spoken.talk()
+    const act = talk.on ? reply(text, here, talk.asked) : command(text, here)
     if (act) obey(act)
     return
   }
   voiceStatus.set(`Voice control: listening. Last heard "${wakeName()}${rest ? ` ${rest}` : ''}".`)
+  if (isAll(rest)) { obey(() => spoken.done()); return }
   if (!rest) { obey(() => spoken.listen()); return }
+  const talk = spoken.talk()
+  if (talk.on && talk.asked && s.at >= screenSince()) { obey(() => spoken.ask(rest)); return }
   // A button only counts if it was already up when the words began: "send it" is never taken early.
   const act = command(rest, s.at < screenSince() ? 'home' : here)
   obey(act ?? (() => spoken.ask(rest)))
@@ -231,7 +266,9 @@ async function open(): Promise<void> {
   opening = true
   try {
     const shutter = await openEar({
-      began: () => micDot.set(1),
+      began: () => { micDot.set(1); spoken.stay() },
+      // Talking with Claude, people stop to think. A command is over sooner.
+      pauseMs: () => spoken.talk().on ? 1500 : QUIET_MS,
       going: s => {
         // Only the clock screen needs to know early: a long talk that is not for us is not listened through.
         if (screen() !== 'home') return

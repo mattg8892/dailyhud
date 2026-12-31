@@ -24,7 +24,6 @@ const DIM = 0x2ea646          // a dimmer green, for what matters less
 // and keep clear of the edges (16 px left and right, 8 px top and bottom).
 const EDGE = { left: 16, top: 8, right: 16, bottom: 8 }
 const SCREEN = { width: FULL, height: FULL, padding: EDGE, background: BLACK }
-const TITLE = { width: FULL, height: 28, fontSize: 22 }
 const BODY = { width: FULL, height: 112, fontSize: 28 }    // three lines
 const BODY4 = { width: FULL, height: 116, fontSize: 22 }   // four smaller lines, for summaries
 
@@ -96,11 +95,27 @@ function Tile(i: number, top: State<string> | string | undefined, name: string, 
 
 // The time, date and temperature. The very same line, in the very same place, on the collapsed
 // screen and on the dashboard, so it never moves when the dashboard opens.
+// Voice control's mark, always in the top row: dim while it listens, bright while it hears you.
+function Mic(): UI {
+  return Image({ res: '@mic.svg' }).style({ width: 13, height: 20, opacity: micDot })
+}
+
+/** The top row of a screen that has a title instead of the time. */
+function Titled(str: State<string> | string): UI {
+  return Row({ align: 'center' }, [
+    Text({ str, maxLines: 1 }).style({ width: 486, height: 28, fontSize: 22 }),
+    Space(6),
+    Mic(),
+  ]).style({ width: 508, height: 28 })
+}
+
 function TopLine(line: State<string> = cornerLine): UI {
   // The bell and its count sit at the right-hand end. The same width is left empty at the other
   // end, so the time line itself stays dead center whether the bell is lit or not.
   return Row({ align: 'center', justify: 'center' }, [
-    Space(56),
+    Space(35),
+    Mic(),
+    Space(8),
     Text({ str: line, maxLines: 1 }).style({ fontSize: 22, textColor: GREEN }),
     Space(6),
     Image({ res: '@bell.svg' }).style({ width: 22, height: 22, opacity: bellOn }),
@@ -267,7 +282,9 @@ function CloseMark(): UI {
 function SideDash(): UI {
   return Column({}, [
     Row({}, [
-      Text({ str: dashTitle, maxLines: 1 }).style({ width: 480, height: 30, fontSize: 18, textColor: GREEN }),
+      Text({ str: dashTitle, maxLines: 1 }).style({ width: 455, height: 30, fontSize: 18, textColor: GREEN }),
+      Mic(),
+      Space(12),
       CloseMark(),
     ]),
     Row({}, [
@@ -297,7 +314,10 @@ function ClockDash(): UI {
   return Column({}, [
     Row({}, [
       Column({}, [
-        Text({ str: dashTime, maxLines: 1 }).style({ width: 176, height: 72, fontSize: 60, textColor: GREEN }),
+        Row({ align: 'start' }, [
+          Text({ str: dashTime, maxLines: 1 }).style({ width: 160, height: 72, fontSize: 58, textColor: GREEN }),
+          Mic(),
+        ]),
         Text({ str: dashDate, maxLines: 2 }).style({ width: 176, height: 48, fontSize: 18, textColor: DIM }),
       ]).style({ width: 176, height: 122 }),
       Space(4),
@@ -331,7 +351,12 @@ function FrameDash(): UI {
     Image({ res: '@dash-frame.svg' }).style({ width: 540, height: 220 }),
     Column({ align: 'center' }, [
       Space(14),
-      Text({ str: dashTitle, maxLines: 1 }).style({ height: 28, fontSize: 18, textColor: GREEN }),
+      Row({ align: 'center' }, [
+        Mic(),
+        Space(8),
+        Text({ str: dashTitle, maxLines: 1 }).style({ height: 28, fontSize: 18, textColor: GREEN }),
+        Space(21),
+      ]),
       Space(14),
       Row({ align: 'start' }, [
         StripItem(3, 66), Tick(), StripItem(0, 74), Tick(), StripItem(1, 78), Tick(), StripItem(2, 72), Tick(), StripItem(4, 90), Tick(), StripItem(5, 74), Tick(), StripItem(6, 24),
@@ -347,7 +372,11 @@ function FrameDash(): UI {
 function OrbDash(): UI {
   return Column({}, [
     Stack({ gravity: 'centerEnd' }, [
-      Text({ str: dashTitle, maxLines: 1 }).style({ fontSize: 18, textColor: DIM }),
+      Row({ align: 'center' }, [
+        Mic(),
+        Space(8),
+        Text({ str: dashTitle, maxLines: 1 }).style({ fontSize: 18, textColor: DIM }),
+      ]),
     ]).style({ width: 508, height: 28 }),
     Row({}, [
       Column({ align: 'center' }, [
@@ -406,7 +435,7 @@ function Dash(): UI {
 // One task at a time. Next is the main button, so a stray press never marks one done.
 function Tasks(): UI {
   return Column({}, [
-    Text({ str: taskTitle, maxLines: 1 }).style(TITLE),
+    Titled(taskTitle),
     Space(6),
     Text({ str: taskText, maxLines: 3 }).style(BODY),
     Space(8),
@@ -425,7 +454,7 @@ function Tasks(): UI {
 // Quick contacts, one at a time. Next is the main button; turn the crown for Text or Call.
 function People(): UI {
   return Column({}, [
-    Text({ str: peopleTitle, maxLines: 1 }).style(TITLE),
+    Titled(peopleTitle),
     Space(6),
     Text({ str: peopleText, maxLines: 3 }).style({ width: FULL, height: 112, fontSize: 30 }),
     Space(8),
@@ -443,7 +472,7 @@ function People(): UI {
 
 function Calendar(): UI {
   return Column({}, [
-    Text({ str: calTitle, maxLines: 1 }).style(TITLE),
+    Titled(calTitle),
     Space(6),
     Text({ str: calText, maxLines: 4 }).style(BODY4),
     Space(8),
@@ -456,7 +485,7 @@ function Calendar(): UI {
 // A ringing call. Ignore is the main button: it only clears this screen, the phone keeps ringing.
 function Call(): UI {
   return Column({}, [
-    Text({ str: 'Incoming call', maxLines: 1 }).style(TITLE),
+    Titled('Incoming call'),
     Space(6),
     Text({ str: callWho, maxLines: 2 }).style({ width: FULL, height: 112, fontSize: 32 }),
     Space(8),
@@ -472,7 +501,7 @@ function Call(): UI {
 
 function Inbox(): UI {
   return Column({}, [
-    Text({ str: inboxTitle, maxLines: 1 }).style(TITLE),
+    Titled(inboxTitle),
     Space(6),
     Reader(inboxText, inboxScroller, inboxFont),
     Space(8),
@@ -492,7 +521,7 @@ function Inbox(): UI {
 
 function QuickReply(): UI {
   return Column({}, [
-    Text({ str: replyTitle, maxLines: 1 }).style(TITLE),
+    Titled(replyTitle),
     Space(6),
     Text({ str: replyText, maxLines: 3 }).style(BODY),
     Space(8),
@@ -508,7 +537,7 @@ function QuickReply(): UI {
 
 function Dictate(): UI {
   return Column({}, [
-    Text({ str: dictStatus, maxLines: 1 }).style(TITLE),
+    Titled(dictStatus),
     Space(6),
     OrbOrText(() => Reader(dictText, dictScroller), dictText),
     Space(8),
@@ -525,7 +554,7 @@ function Dictate(): UI {
 // Claude's answer, a page at a time. "Follow up" stays in the same conversation.
 function Answer(): UI {
   return Column({}, [
-    Text({ str: ansTitle, maxLines: 1 }).style(TITLE),
+    Titled(ansTitle),
     Space(6),
     OrbOrText(() => Reader(ansText, answerScroller), ansText),
     Space(8),
@@ -542,7 +571,7 @@ function Answer(): UI {
 // The first button does it (Send, or Done): one press. Turn the crown to reach Cancel.
 function Confirm(): UI {
   return Column({}, [
-    Text({ str: confirmTitle, maxLines: 1 }).style(TITLE),
+    Titled(confirmTitle),
     Space(6),
     Reader(confirmText, confirmScroller),
     Space(8),
@@ -557,7 +586,7 @@ function Confirm(): UI {
 // The last step of a request made through Claude: Confirm (or Send), Retry, Cancel.
 function Offer(): UI {
   return Column({}, [
-    Text({ str: confirmTitle, maxLines: 1 }).style(TITLE),
+    Titled(confirmTitle),
     Space(6),
     Reader(confirmText, offerScroller),
     Space(8),
@@ -622,8 +651,6 @@ export class GlassesScene extends UIScene {
       if (change.from?.name === 'card' || change.from?.name === 'alert') cardLeft()
       enter()
     }).style({ width: FULL, height: FULL }),
-      // Voice control's mark, in the empty edge on the right: dim while it listens, bright while it hears you.
-      Image({ res: '@mic.svg' }).style({ width: 12, height: 18, opacity: micDot, translateX: 526, translateY: 110 }),
       // A short message along the bottom, for things done without a press.
       Stack({}, [
         Text({ str: hint, maxLines: 1 }).style({ fontSize: 20, textColor: GREEN }),

@@ -22,7 +22,7 @@ import java.util.Locale;
 final class Ask {
 
     private static final long FORGET_MS = 10 * 60_000;
-    private static final int KEEP_TURNS = 4;          // question and answer pairs
+    private static final int KEEP_TURNS = 10;         // question and answer pairs
 
     private static String state = "idle";             // idle, working, done, error
     private static String answer = "";

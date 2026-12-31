@@ -313,6 +313,7 @@ final class Claude {
                 "You are the user's assistant, answering on smart glasses with a tiny green text display.",
                 "Answer in plain text, no markdown, no lists, no emoji. Keep it under 60 words unless they ask for more.",
                 "Lead with the answer. If you are not sure, say so briefly.",
+                "This can be a spoken conversation. Their words come from speech recognition, so read past small mistakes. End with a question only when you need the answer; never ask whether there is anything else.",
                 "Their local time now: " + now + ".",
                 "Open tasks on their list (" + count + "):",
                 tasks.isEmpty() ? "(none)" : tasks,
@@ -365,7 +366,7 @@ final class Claude {
     private static JSONArray history(JSONArray given) throws JSONException {
         JSONArray out = new JSONArray();
         if (given == null) return out;
-        for (int i = Math.max(0, given.length() - 8); i < given.length(); i++) {
+        for (int i = Math.max(0, given.length() - 20); i < given.length(); i++) {
             JSONObject h = given.optJSONObject(i);
             String role = h == null ? "" : h.optString("role");
             String content = h == null ? "" : cut(h.optString("content", ""), 2000);

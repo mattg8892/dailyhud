@@ -86,7 +86,7 @@ export class PhoneScene extends UIScene {
         Space(10),
         Text({ str: voiceHelp }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(6),
-        Text({ str: 'It keeps the glasses\' mic open, so their battery will run down faster. What it hears is turned into words on your phone and dropped. Only what follows the wake words, or an answer to Claude, is sent to Claude.' })
+        Text({ str: 'It keeps the glasses\' mic open, so their battery will run down faster. What it hears is turned into words on your phone and dropped. Only what follows the wake words is sent to Claude, and then everything said until the conversation ends: with "that is all", or after a minute and a half of quiet.' })
           .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'Dashboard style' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),

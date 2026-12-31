@@ -199,13 +199,15 @@ export interface EarEvents {
   going(s: Speech): void
   ended(s: Speech): void
   lost(why: string): void
+  /** How long a pause may be before what was said counts as finished. */
+  pauseMs(): number
   /** A recording took the mic: the ear is closed. */
   taken(): void
 }
 
 const BEFORE_MS = 400              // kept from before the first loud sound, so a soft "hey" is not cut off
 const GOING_MS = 2600
-const QUIET_MS = 750               // this much quiet ends a stretch of speech
+export const QUIET_MS = 750        // this much quiet ends a command
 const LONGEST_MS = 20000
 const LEAST_MS = 160               // a click or a cough is shorter than this
 
@@ -284,7 +286,7 @@ export async function openEar(on: EarEvents): Promise<() => Promise<void>> {
     if (!told && loud >= LEAST_MS) { told = true; on.began(speech!) }
     const was = length - ms
     if (told && was < GOING_MS && length >= GOING_MS) on.going(speech!)
-    if (quiet >= QUIET_MS || length >= LONGEST_MS) end()
+    if (quiet >= on.pauseMs() || length >= LONGEST_MS) end()
   }
 
   offs.push(audioCapture.onBinaryData(f => { take(f, f.bytes) }))

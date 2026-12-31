@@ -930,10 +930,6 @@ function showHome(): void {
 // It is a screen of its own, not part of the collapsed screen: that one is rebuilt every time the
 // app shrinks back to it, and a moving text area there froze the app.
 
-const CARD_CHARS = 24            // about what the lens fits on one line of the box
-const CARD_SAFE_CHARS = 20       // and what fits even with wide letters
-const CARD_LINES = 2             // lines the box holds
-const CARD_LINE_PX = 42          // height of one of them
 const CARD_MIN_MS = 12000        // a card stays at least this long
 const CARD_AFTER_MS = 5000       // and this long after a long one has reached its end
 const FLASH_MS = 375             // the outline changes this often...
@@ -987,11 +983,12 @@ function showCard(m: Message): void {
   const t = new Date()
   put(cardStatus, `New-text card: last put up at ${t.getHours() % 12 || 12}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')} for ${clip(m.who, 24)}.`)
   const text = m.text.replace(/\s+/g, ' ').trim()
-  const still = paginate(text, CARD_SAFE_CHARS).length <= CARD_LINES
+  const fit = cardFit()
+  const still = paginate(text, fit.safe).length <= fit.lines
   // A card already up is taken down first: text areas get their room when the screen is built, and
   // one that was empty then would never show the words put in it now.
   if (route() === 'card') nav.pop()
-  put(cardWho, m.who)
+  put(cardWho, clip(m.who, 26))
   put(cardShort, still ? text : '')
   put(cardLong, still ? '' : text)
   put(cardFrame, 1)
@@ -1019,8 +1016,8 @@ function showCard(m: Message): void {
 
   // The box starts out full of unread lines, so it rests that long before it starts to move.
   const sec = scrollSec() > 0 ? scrollSec() : 3
-  const end = Math.max(0, paginate(text, CARD_CHARS).length - CARD_LINES) * CARD_LINE_PX
-  const step = CARD_LINE_PX * TICK_MS / (sec * 1000)
+  const end = Math.max(0, paginate(text, fit.wrap).length - fit.lines) * fit.px
+  const step = fit.px * TICK_MS / (sec * 1000)
   let moved = 0
   cardTimer = setTimeout(() => {
     if (!up()) return
@@ -1036,7 +1033,7 @@ function showCard(m: Message): void {
       nudge(() => cardScroller.scrollToEnd({ animated: true }))   // the line estimate may be a little short
       leaveIn(Math.max(CARD_AFTER_MS, CARD_MIN_MS - (Date.now() - began)))
     }, TICK_MS)
-  }, CARD_LINES * sec * 1000)
+  }, fit.lines * sec * 1000)
 }
 
 /** A press on the card: answer that text. */
@@ -1128,6 +1125,58 @@ const WRAP_CHARS = 31                  // about how much the lens fits on a line
 const LINE_PX = 37                     // height of one line of body text
 const TICK_MS = 125                    // smooth style: eight small moves a second
 export const SCROLL_MAX = 16           // slider steps of half a second: 0 is off, 16 is 8 s per line
+
+// ---- Text size of messages ---
+//
+// One slider on the phone page sets it for the new-text card and for the Texts screen, which is
+// always a little smaller. The areas keep their size, so bigger letters mean fewer lines at once.
+
+/** What fits: letters on a line (as the lens wraps it, and to be safe), a line's height, and how many lines show. */
+interface Fit { wrap: number; safe: number; px: number; lines: number }
+export const TEXT_MAX = 10             // slider steps of 2: 0 is 24, 10 is 44
+const TEXT_START = 4                   // 32
+export const textSteps = state(TEXT_START)
+export const textLabel = state('')
+export const cardFont = state(32)
+export const cardLines = state(2)
+export const inboxFont = state(28)
+
+const BODY_FIT: Fit = { wrap: WRAP_CHARS, safe: LINE_CHARS, px: LINE_PX, lines: 3 }
+
+function cardFit(): Fit {
+  const f = cardFont.get()
+  const px = Math.round(42 * f / 32)
+  return { wrap: Math.floor(24 * 32 / f), safe: Math.floor(20 * 32 / f), px, lines: Math.max(1, Math.floor(84 / px)) }
+}
+
+function inboxFit(): Fit {
+  const f = inboxFont.get()
+  const px = Math.round(LINE_PX * f / 28)
+  return { wrap: Math.floor(WRAP_CHARS * 28 / f), safe: Math.floor(LINE_CHARS * 28 / f), px, lines: Math.max(1, Math.floor(112 / px)) }
+}
+
+/** Sets the size. `save` is false while the slider is still being dragged. */
+export function setTextSize(value: number, save = true): void {
+  const n = Number(value)
+  put(textSteps, Math.max(0, Math.min(TEXT_MAX, Math.round(Number.isFinite(n) ? n : TEXT_START))))
+  put(cardFont, 24 + 2 * textSteps.get())
+  put(inboxFont, cardFont.get() - 4)
+  put(cardLines, cardFit().lines)
+  put(textLabel, `Text size: ${cardFont.get()}${textSteps.get() === TEXT_START ? ' (standard)' : ''}`)
+  if (route() === 'inbox') relayout()
+  else pagedFor = ''
+  if (save) void storage.set('textSteps', textSteps.get()).catch(() => undefined)
+}
+
+export function nudgeTextSize(step: 1 | -1): void {
+  setTextSize(textSteps.get() + step)
+}
+
+export async function loadTextSize(): Promise<void> {
+  const saved = await storage.get('textSteps')
+  setTextSize(typeof saved === 'number' ? saved : TEXT_START, false)
+}
+
 export const scrollSteps = state(8)    // 4 seconds per line to start with
 export const scrollLabel = state('')
 export type ScrollStyle = 'smooth' | 'glide' | 'lines'
@@ -1203,12 +1252,12 @@ function relayout(): void {
 }
 
 /** What to show: the whole text (it is moved), three-line windows (they are swapped), or pages. */
-function screens(text: string): string[] {
-  if (scrollSec() <= 0) return paginate(text)
+function screens(text: string, fit = BODY_FIT): string[] {
+  if (scrollSec() <= 0) return paginate(text, fit.safe * fit.lines)
   if (flowing()) return [text.replace(/\s+/g, ' ').trim()]
-  const lines = paginate(text, LINE_CHARS)
+  const lines = paginate(text, fit.safe)
   const out: string[] = []
-  for (let i = 0; i === 0 || i + 3 <= lines.length; i++) out.push(lines.slice(i, i + 3).join('\n'))
+  for (let i = 0; i === 0 || i + fit.lines <= lines.length; i++) out.push(lines.slice(i, i + fit.lines).join('\n'))
   return out
 }
 
@@ -1230,6 +1279,7 @@ function autoScroll(fresh = false): void {
   const sec = scrollSec()
   const here = route()
   if (here !== 'inbox' && here !== 'answer') return
+  const fit = here === 'inbox' ? inboxFit() : BODY_FIT
   const box = here === 'inbox' ? inboxScroller : answerScroller
   if (fresh || !flowing()) {
     scrolled = 0
@@ -1239,20 +1289,20 @@ function autoScroll(fresh = false): void {
 
   if (flowing()) {
     const text = here === 'inbox' ? pages[0] ?? '' : ansPages[0] ?? ''
-    scrollEnd = Math.max(0, paginate(text, WRAP_CHARS).length - 3) * LINE_PX
+    scrollEnd = Math.max(0, paginate(text, fit.wrap).length - fit.lines) * fit.px
     if (scrolled >= scrollEnd) return
     const still = (): boolean => route() === here && !(here === 'answer' && thinking)
     const finish = (): void => {
       stopScroll()
       nudge(() => box.scrollToEnd({ animated: true }))     // the line estimate may be a little short
     }
-    // A fresh screen holds three unread lines, so it rests three lines' worth before moving.
+    // A fresh screen is full of unread lines, so it rests that long before moving.
     scrollTimer = setTimeout(() => {
       scrollTimer = undefined
       if (!still()) return
       let ticks = 0
       if (scrollStyle === 'smooth') {
-        const step = LINE_PX * TICK_MS / (sec * 1000)
+        const step = fit.px * TICK_MS / (sec * 1000)
         mover = setInterval(() => {
           if (!still()) { stopScroll(); return }
           scrolled += step
@@ -1263,13 +1313,13 @@ function autoScroll(fresh = false): void {
       } else {
         mover = setInterval(() => {
           if (!still()) { stopScroll(); return }
-          scrolled += LINE_PX
-          nudge(() => box.scrollBy(LINE_PX, { animated: true }))
+          scrolled += fit.px
+          nudge(() => box.scrollBy(fit.px, { animated: true }))
           awake()
           if (scrolled >= scrollEnd) finish()
         }, sec * 1000)
       }
-    }, (fresh ? 3 : 0.5) * sec * 1000)
+    }, (fresh ? fit.lines : 0.5) * sec * 1000)
     return
   }
 
@@ -1287,7 +1337,7 @@ function autoScroll(fresh = false): void {
     } else return
     awake()                            // reading is not idling: do not shrink to the corner mid-message
     autoScroll()
-  }, (fresh ? 3 : 1) * sec * 1000)
+  }, (fresh ? fit.lines : 1) * sec * 1000)
 }
 
 /** The More button while text is flowing: jump two lines ahead. False when already at the end. */
@@ -1295,8 +1345,11 @@ function skipAhead(): boolean {
   if (!flowing() || scrolled >= scrollEnd) return false
   const here = route()
   const box = here === 'inbox' ? inboxScroller : answerScroller
-  scrolled += 2 * LINE_PX
-  nudge(() => box.scrollBy(2 * LINE_PX, { animated: true }))
+  // Two lines, or one when the letters are so big that two would skip past unread words.
+  const fit = here === 'inbox' ? inboxFit() : BODY_FIT
+  const by = Math.min(2, fit.lines) * fit.px
+  scrolled += by
+  nudge(() => box.scrollBy(by, { animated: true }))
   return true
 }
 
@@ -1340,7 +1393,7 @@ function showInbox(): void {
   const id = `${m.key}\n${m.text}`
   if (id !== pagedFor) {                          // a different or changed message: back to page 1
     pagedFor = id
-    pages = screens(m.text)
+    pages = screens(m.text, inboxFit())
     page = 0
     if (route() === 'inbox') autoScroll(true)
   }

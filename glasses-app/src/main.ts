@@ -1,7 +1,7 @@
 import { appContext } from 'rapp'
 import { waitChange } from './link'
 import { GlassesScene } from './GlassesScene'
-import { loadCrownMode, loadMic, loadOrb, startOrb, loadBell, loadScroll, loadTop, nav, refresh, refreshAfterChange, setTemperature, tick, weatherStatus } from './model'
+import { loadCrownMode, loadMic, loadOrb, startOrb, loadBell, loadScroll, loadTextSize, loadTop, nav, refresh, refreshAfterChange, setTemperature, tick, weatherStatus } from './model'
 import { watchWeather } from './weather'
 import { PhoneScene } from './PhoneScene'
 
@@ -9,6 +9,7 @@ export async function main(argv: string[]): Promise<void> {
   try { await loadCrownMode() } catch { /* first run: stay in highlight mode */ }
   try { await loadTop() } catch { /* first run: everything on */ }
   try { await loadScroll() } catch { /* first run: 3 seconds per line */ }
+  try { await loadTextSize() } catch { /* first run: standard size */ }
   try { await loadMic() } catch { /* first run: the glasses mic */ }
   try { await loadOrb() } catch { /* first run: orb moves */ }
   startOrb()

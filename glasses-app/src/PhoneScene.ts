@@ -1,7 +1,7 @@
 import { Button, clipboard, Column, Dimension, Row, Scroll, Slider, Space, Text, Toast, UIScene, type UI } from 'rapp'
 import { setKey } from './link'
 import { keysSeen } from './crown'
-import { scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
+import { TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
 import { updateWeather } from './weather'
 
 const FULL = Dimension.percent(1.0)
@@ -83,6 +83,23 @@ export class PhoneScene extends UIScene {
         Action('Show the scroll test on the glasses', 'secondary', () => scrollTest()),
         Space(6),
         Text({ str: 'Slide left for faster, right for slower. All the way left turns it off. A change restarts whatever long text is on the glasses from the top.' })
+          .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
+        Space(20),
+        Text({ str: 'Text messages on the glasses' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Text({ str: textLabel }).style({ width: FULL, fontSize: 15 }),
+        Space(6),
+        Row({ align: 'center', justify: 'between' }, [
+          Button({ label: '◀' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
+            .onClick(() => nudgeTextSize(-1)),
+          Slider({ bind: textSteps, min: 0, max: TEXT_MAX, step: 1 }).style({ width: Dimension.percent(0.58), height: 48 })
+            .onEvent('valueChange', event => setTextSize((event.data as { value: number }).value, false))
+            .onEvent('valueCommit', event => setTextSize((event.data as { value: number }).value)),
+          Button({ label: '▶' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
+            .onClick(() => nudgeTextSize(1)),
+        ]).style({ width: FULL }),
+        Space(4),
+        Text({ str: 'Sets the size of new-text pop-ups and of the Texts screen. Bigger letters show fewer lines at once, and longer texts scroll.' })
           .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'Top line on the glasses' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),

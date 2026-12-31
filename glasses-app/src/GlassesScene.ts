@@ -1,7 +1,7 @@
 import { Column, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
-  BLACK, GREEN, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, callWho, cancelDictation, cardFrame, cardLeft, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
-  confirmYes, cornerLine, dashText, orbOn, orbScale, ring1, ring2, ring3, textOn, tileCal, tileNotes, tilePeople, tileTexts, tileToday, dictStatus, dictText, enter, inboxText, inboxTitle, moveHighlight, nav,
+  BLACK, GREEN, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
+  confirmYes, cornerLine, dashText, orbOn, orbScale, ring1, ring2, ring3, textOn, tileCal, tileNotes, tilePeople, tileTexts, tileToday, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, noteText, noteTitle, peek, peopleText, peopleTitle, pinLabel, press, replyText, replyTitle, rings, run, todayText, todayTitle, useLabel, type Route,
 } from './model'
 import { noteKey } from './crown'
@@ -18,9 +18,9 @@ const BODY4 = { width: FULL, height: 116, fontSize: 22 }   // four smaller lines
 
 // Three lines of body text that can be moved up by the app (auto-scroll). It never takes the
 // glasses' own focus, so the crown keeps moving the highlight between buttons.
-function Reader(text: State<string>, controller: ScrollController): UI {
+function Reader(text: State<string>, controller: ScrollController, fontSize: number | State<number> = 28): UI {
   return Scroll({ axis: 'vertical', controller }, [
-    Text({ str: text }).style({ width: FULL, fontSize: 28 }),
+    Text({ str: text }).style({ width: FULL, fontSize }),
   ]).style({ width: FULL, height: 112, focusable: false })
 }
 
@@ -114,6 +114,15 @@ function Home(): UI {
   ]).style(SCREEN)
 }
 
+// One line in the middle, as wide as the box of the new-text card, so the two always line up. The line
+// is only as wide as its words and the area around it centers it: text that fills its area starts at
+// the left whatever its own alignment says.
+function Middle(str: State<string> | string, height: number, fontSize: number, textColor: number): UI {
+  return Stack({ gravity: 'center' }, [
+    Text({ str, maxLines: 1 }).style({ fontSize, textColor }),
+  ]).style({ width: 480, height })
+}
+
 // A new text: who it is from, the words in an outlined box, and what a press does. The time line on
 // top stays exactly where it is. Only the outline flashes, so the words can be read from the start.
 // The box has two faces, and only one ever holds words: a short text stands still in the middle, a
@@ -122,21 +131,21 @@ function Card(): UI {
   return Column({ align: 'center' }, [
     TopLine(),
     Space(2),
-    Text({ str: cardWho, maxLines: 1, align: 'center' }).style({ width: FULL, height: 40, fontSize: 32, textColor: GREEN }),
+    Middle(cardWho, 40, 32, GREEN),
     Space(2),
     Stack({}, [
       Stack({}, [
         Stack({}, []).style({ width: FULL, height: FULL, background: BLACK, borderRadius: 11 }),
       ]).style({ width: FULL, height: FULL, padding: 3, background: GREEN, borderRadius: 14, opacity: cardFrame }),
       Stack({}, [
-        Text({ str: cardShort, maxLines: 2, align: 'center', gravity: 'center' }).style({ width: 456, height: 84, fontSize: 32, textColor: GREEN }),
+        Text({ str: cardShort, maxLines: cardLines, align: 'center', gravity: 'center' }).style({ width: 456, height: 84, fontSize: cardFont, textColor: GREEN }),
         Scroll({ axis: 'vertical', controller: cardScroller }, [
-          Text({ str: cardLong, align: 'center' }).style({ width: 456, fontSize: 32, textColor: GREEN }),
+          Text({ str: cardLong, align: 'center', gravity: 'topCenter' }).style({ width: 456, fontSize: cardFont, textColor: GREEN }),
         ]).style({ width: 456, height: 84, focusable: false }),
       ]).style({ width: 480, height: 98, padding: { left: 12, top: 7, right: 12, bottom: 7 } }),
     ]).style({ width: 480, height: 98 }),
     Space(4),
-    Text({ str: 'Press the crown to reply', maxLines: 1, align: 'center' }).style({ width: FULL, height: 24, fontSize: 18, textColor: DIM }),
+    Middle('Press the crown to reply', 24, 18, DIM),
   ]).style(SCREEN)
 }
 
@@ -228,7 +237,7 @@ function Inbox(): UI {
   return Column({}, [
     Text({ str: inboxTitle, maxLines: 1 }).style(TITLE),
     Space(6),
-    Reader(inboxText, inboxScroller),
+    Reader(inboxText, inboxScroller, inboxFont),
     Space(8),
     Row({ align: 'center' }, [
       Key('inbox', 0, 'Dictate', 96, 18),

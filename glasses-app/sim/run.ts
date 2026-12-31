@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { scrolls, toasts, mic } from './rapp-mock'
+import { scrolls, store, toasts, mic } from './rapp-mock'
 import { phone, server, changed, KEY } from './phone'
 import * as model from '../src/model'
 import { setKey, waitChange } from '../src/link'
@@ -59,6 +59,13 @@ const tests: Array<[string, () => Promise<void>]> = [
     phone.messages = [{ key: 'k3', who: 'Bob', app: 'Messages', text, when: 7, gone: false }]; await m.refresh(); assert.equal(m.cardLong.get(), text); assert.equal(m.cardShort.get(), '')
     await until('the end', () => scrolls.some(Number.isNaN)); const s = scrolls.filter(n => !Number.isNaN(n)); assert.ok(s.length > 10 && new Set(s).size === 1, 'even steps')
     await until('gone', () => at() === 'home', 14000); m.setScroll(8, false)
+  }],
+  ['the text size slider: limits, saving, and bigger text scrolls', async () => {
+    m.setTextSize(99); assert.equal(m.cardFont.get(), 44); assert.equal(m.inboxFont.get(), 40); assert.equal(store.get('textSteps'), 10); m.nudgeTextSize(1); assert.equal(m.textSteps.get(), 10)
+    phone.messages = [{ key: 'k7', who: 'Ann', app: 'Messages', text: 'Dinner at six on Friday?', when: 11, gone: false }]; await m.refresh(); assert.equal(m.cardShort.get(), ''); assert.equal(m.cardLong.get(), 'Dinner at six on Friday?'); m.collapse()
+    m.setTextSize(-5); assert.equal(m.cardFont.get(), 24); m.setTextSize(4); assert.equal(m.textLabel.get(), 'Text size: 32 (standard)')
+    phone.messages = [{ key: 'k8', who: 'Ann', app: 'Messages', text: 'Dinner at six on Friday?', when: 12, gone: false }]; await m.refresh(); assert.equal(m.cardShort.get(), 'Dinner at six on Friday?'); phone.messages = []; await m.refresh(); assert.equal(at(), 'home')
+    m.nudgeTextSize(1); await m.loadTextSize(); assert.equal(m.cardFont.get(), 34); m.setTextSize(4)
   }],
   ['a newer text replaces the card; one read on the phone takes it down; a call goes over it', async () => {
     const msg = (key: string, who: string, when: number) => ({ key, who, app: 'Messages', text: 'hey', when, gone: false })

@@ -84,6 +84,18 @@ public class StoreTest {
         assertEquals(3, Tasks.open().size());
     }
 
+    @Test public void changeLeavesTheWordsAlone() {
+        Tasks.add("Gate code", "", false);
+        String id = Tasks.open().get(0).id;
+        assertNull(Tasks.change(id, "2027-01-02", true));
+        reopen();
+        Tasks.Row r = Tasks.open(LocalDateTime.of(2026, 12, 31, 9, 0)).get(0);
+        assertEquals("Gate code|urgent, due Sat Jan 2", r.title + "|" + r.label);
+        assertNotNull(Tasks.change(id, "soon", true));
+        Tasks.setDone(id, true);
+        assertNotNull(Tasks.change(id, "", false));
+    }
+
     @Test public void damagedNotesAreLeftAlone() throws Exception {
         Disk.write(new File(dir, "notes.json"), "{oops");
         reopen();

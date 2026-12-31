@@ -16,7 +16,7 @@ iPhone is not supported: it does not let an app see or answer other apps' notifi
 - Shows new texts and lets you answer by voice. Text or call your starred contacts.
 - Keeps a task list, added by voice or on the phone.
 - Shows today's and tomorrow's calendar.
-- Answers questions with Claude, using **your own Anthropic API key**. Claude can suggest a text, a call or a task; nothing happens until you press.
+- Answers questions with Claude, using **your own Anthropic API key**. Claude can suggest a text, a call, a task or a calendar event; nothing happens until you press.
 
 ## Privacy
 

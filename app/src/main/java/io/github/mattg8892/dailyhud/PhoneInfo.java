@@ -72,6 +72,9 @@ final class PhoneInfo {
         return Agenda.day(eventsLast, LocalDate.now().plusDays(daysAhead), now, ZoneId.systemDefault());
     }
 
+    /** Something was added: read the calendar again next time. */
+    static synchronized void forgetEvents() { eventsAt = 0; }
+
     /** Both days in one list, for Claude. */
     static List<String> events(Context context) {
         List<String> out = new ArrayList<>(events(context, 0));

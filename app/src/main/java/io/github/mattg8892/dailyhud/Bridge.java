@@ -30,7 +30,9 @@ import java.util.concurrent.Executors;
  *   {"t": key, "op": "ignore", "key": messageKey}
  *   {"t": key, "op": "hub"}                      texts, calls, battery, tasks, calendar
  *   {"t": key, "op": "taskDone", "id": taskId}
- *   {"t": key, "op": "taskAdd", "title": "..."}
+ *   {"t": key, "op": "taskAdd", "title": "...", "due": "" | "2027-01-02" | "2027-01-02T08:00", "urgent": false}
+ *   {"t": key, "op": "taskChange", "id": taskId, "due": "...", "urgent": true | false}
+ *   {"t": key, "op": "eventAdd", "title": "...", "start": "2027-01-02T08:00", "minutes": 60, "both": false}
  *   {"t": key, "op": "call", "action": "answer" | "decline"}
  *   {"t": key, "op": "ask", "q": "..."}          starts a question for Claude
  *   {"t": key, "op": "text", "id": personId, "text": "..."}   a new text to a quick contact
@@ -238,7 +240,23 @@ final class Bridge {
                 return out.put("ok", false).put("error", failed);
             }
             case "taskAdd": {
-                String failed = Tasks.add(in.optString("title", ""), "", false);
+                String failed = Tasks.add(in.optString("title", ""), in.optString("due", ""), in.optBoolean("urgent", false));
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "taskChange": {
+                String failed = Tasks.change(in.optString("id", ""), in.optString("due", ""), in.optBoolean("urgent", false));
+                if (failed == null) return out.put("ok", true);
+                return out.put("ok", false).put("error", failed);
+            }
+            case "eventAdd": {
+                String title = in.optString("title", "");
+                String start = in.optString("start", "");
+                String failed = CalendarAdd.add(app, title, start, in.optInt("minutes", 60));
+                if (failed == null && in.optBoolean("both", false)) {
+                    failed = Tasks.add(title, start, in.optBoolean("urgent", false));
+                    if (failed != null) failed = "It is on your calendar, but not on your tasks: " + failed;
+                }
                 if (failed == null) return out.put("ok", true);
                 return out.put("ok", false).put("error", failed);
             }

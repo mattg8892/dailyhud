@@ -35,7 +35,7 @@ final class Setup {
     String signature() {
         return MainActivity.hasAccess(a) + "," + ReplyListenerService.connected + "," + linkLine() + "," + ClaudeKey.isSet(a) + ","
                 + Transcriber.allowed(a) + People.canRead(a) + People.canText(a) + People.canCall(a)
-                + PhoneInfo.canReadCalendar(a) + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine;
+                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine;
     }
 
     void draw(LinearLayout list) {
@@ -92,8 +92,16 @@ final class Setup {
         if (!people) note(c, "Nothing is sent or called until you press Send or Call on the glasses. Your carrier's usual text rates apply.");
 
         boolean calendar = PhoneInfo.canReadCalendar(a);
-        c = card("6. Calendar", calendar, calendar ? "On. Today and Tomorrow show your events." : "Shows your events under Today and Tomorrow on the glasses.");
-        if (!calendar) add(c, "Allow calendar", false, () -> ask(Manifest.permission.READ_CALENDAR));
+        boolean adding = CalendarAdd.allowed(a);
+        c = card("6. Calendar", calendar && adding, !calendar ? "Shows your events under Today and Tomorrow on the glasses, and lets you add one by asking Claude."
+                : adding ? "On. Today and Tomorrow show your events, and Claude can add new ones when you confirm." : "Today and Tomorrow show your events. To add events by voice, allow that too.");
+        if (!calendar) add(c, "Allow calendar", false, () -> ask(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR));
+        else if (!adding) add(c, "Allow adding events", true, () -> ask(Manifest.permission.WRITE_CALENDAR));
+        else {
+            CalendarAdd.Cal cal = CalendarAdd.chosen(a);
+            note(c, cal == null ? "No calendar on this phone can take new events." : "New events go to: " + cal.name + ". Each gets a reminder an hour before.");
+            if (CalendarAdd.calendars(a).size() > 1) add(c, "Choose a calendar", !CalendarAdd.picked(a), this::pickCalendar);
+        }
 
         boolean near = PhoneInfo.canReadBluetooth(a);
         int glasses = PhoneInfo.glassesBattery(a);
@@ -210,7 +218,22 @@ final class Setup {
         c.addView(Ui.button(a, label, main, run), Ui.wide(a, 10));
     }
 
-    private void ask(String permission) { a.requestPermissions(new String[] {permission}, 1); }
+    private void ask(String... permissions) { a.requestPermissions(permissions, 1); }
+
+    private void pickCalendar() {
+        java.util.List<CalendarAdd.Cal> all = CalendarAdd.calendars(a);
+        CharSequence[] names = new CharSequence[all.size()];
+        CalendarAdd.Cal now = CalendarAdd.chosen(a);
+        int on = -1;
+        for (int i = 0; i < names.length; i++) {
+            CalendarAdd.Cal k = all.get(i);
+            names[i] = k.name.equals(k.account) || k.account.isEmpty() ? k.name : k.name + "  (" + k.account + ")";
+            if (now != null && k.id == now.id) on = i;
+        }
+        new AlertDialog.Builder(a).setTitle("New events go to")
+                .setSingleChoiceItems(names, on, (d, i) -> { CalendarAdd.pick(a, all.get(i)); d.dismiss(); redraw.run(); })
+                .setNegativeButton("Cancel", null).show();
+    }
 
     private void appInfo() {
         open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.getPackageName(), null)));

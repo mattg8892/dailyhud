@@ -4,6 +4,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -53,10 +56,31 @@ final class Claude {
                 .put("input_schema", new JSONObject().put("type", "object").put("properties", props).put("required", required));
     }
 
-    private static JSONArray tools(boolean canText, boolean canCall, boolean waiting, boolean tasks, boolean web) throws JSONException {
+    /** Adds a detail that Claude may leave out. */
+    private static JSONObject may(JSONObject tool, String name, String type, String description) throws JSONException {
+        tool.getJSONObject("input_schema").getJSONObject("properties").put(name, new JSONObject().put("type", type).put("description", description));
+        return tool;
+    }
+
+    private static JSONArray tools(boolean canText, boolean canCall, boolean waiting, boolean tasks, boolean web, boolean canEvent) throws JSONException {
         JSONArray out = new JSONArray();
-        out.put(tool("add_task", "Offers to add one task to the user's list. It is NOT added: the glasses ask them to confirm with a press. "
-                + "Use only when they ask to add, save or remember a to-do.", "title", "Short task title"));
+        String day = "The day as YYYY-MM-DD, or YYYY-MM-DDTHH:MM (24-hour) when they gave a clock time. Their local time.";
+        out.put(may(may(tool("add_task", "Offers to add one task to the user's list. It is NOT added: the glasses ask them to confirm with a press. "
+                + "Use when they ask to add, save or remember a to-do.", "title", "Short task title, without the date and without the word urgent"),
+                "due", "string", "Only if they said when. " + day),
+                "urgent", "boolean", "true only if they said it is urgent, important or a priority"));
+        if (canEvent) out.put(may(may(may(tool("add_event", "Offers to put one event on the user's calendar. It is NOT added: the glasses ask them to confirm with a press. "
+                        + "Use for anything at a set clock time, like an appointment or a meeting, and whenever they say calendar.",
+                "title", "Short event title, without the date or time",
+                "start", day + " Leave the time out only for an all-day event."),
+                "minutes", "integer", "Length in minutes, only if they said how long or when it ends"),
+                "also_task", "boolean", "true only if they asked for it on their tasks or list as well (both)"),
+                "urgent", "boolean", "With also_task: true if they said it is urgent"));
+        if (tasks) out.put(may(may(tool("change_task", "Offers to change one open task on the user's list: make it urgent or not urgent, or give it another day. It is NOT changed: the glasses ask them to confirm with a press. "
+                        + "'title' must be one open task's title, copied exactly.",
+                "title", "Task title, exactly as listed"),
+                "urgent", "boolean", "true to make it urgent, false to make it not urgent. Leave out to keep it as it is"),
+                "due", "string", "The new day, or \"none\" to take the date off. Leave out to keep it as it is. " + day));
         if (canText) out.put(tool("send_text", "Drafts a text message to one of the user's quick contacts. It is NOT sent: it is shown on the glasses and they press Send themselves. "
                         + "Use only when they ask to text or message someone. 'to' must be one of the listed quick contact names, copied exactly.",
                 "to", "Quick contact name, exactly as listed",
@@ -107,23 +131,33 @@ final class Claude {
             if (!who.isEmpty()) texts.add("- " + who + ": " + cut(flat(t.optString("text", "")), 300));
         }
         String now = cut(given.optString("now", "unknown"), 60);
+        boolean canEvent = given.optBoolean("canEvent", false);
+        String stamp = When.tidy(given.optString("localNow", ""));
+        LocalDateTime clock = stamp == null || !When.timed(stamp) ? LocalDateTime.now() : LocalDateTime.parse(stamp);
+        // The days are spelled out, so "Saturday" is looked up and not worked out.
+        StringBuilder days = new StringBuilder();
+        for (int i = 0; i < 15; i++) {
+            LocalDate d = clock.toLocalDate().plusDays(i);
+            days.append(i == 0 ? "today " : i == 1 ? ", tomorrow " : ", ").append(d.format(DateTimeFormatter.ofPattern("EEE", Locale.US))).append(' ').append(d);
+        }
+        now = now + ". Dates: " + days;
 
         JSONArray messages = history.put(new JSONObject().put("role", "user").put("content", question));
         boolean web = true;
         try {
             JSONObject reply;
             try {
-                reply = send(api, system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, true),
-                        messages, tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), true));
+                reply = send(api, system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, true, canEvent),
+                        messages, tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), true, canEvent));
             } catch (Refused e) {
                 // If web search is switched off for the account, answer without it instead of failing.
                 if (!Pattern.compile("web.?search", Pattern.CASE_INSENSITIVE).matcher(e.getMessage()).find()) throw e;
                 web = false;
-                reply = send(api, system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, false),
-                        messages, tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), false));
+                reply = send(api, system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, false, canEvent),
+                        messages, tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), false, canEvent));
             }
-            String system = system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, web);
-            JSONArray tools = tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), web);
+            String system = system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, web, canEvent);
+            JSONArray tools = tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), web, canEvent);
             // A search that runs long comes back as "paused": hand it straight back to let it finish.
             for (int i = 0; i < 3 && "pause_turn".equals(reply.optString("stop_reason")); i++) {
                 messages.put(new JSONObject().put("role", "assistant").put("content", reply.getJSONArray("content")));
@@ -138,7 +172,7 @@ final class Claude {
                 }
                 // These go straight back to the glasses to be approved with a press. Nothing happens here.
                 for (JSONObject c : calls) {
-                    JSONObject offer = offer(c, tasks);
+                    JSONObject offer = offer(c, tasks, clock);
                     if (offer != null) return offer;
                 }
                 // Any other tool call is unexpected: answer in words instead.
@@ -159,7 +193,7 @@ final class Claude {
     }
 
     /** What the glasses should offer for a tool call, or null when it is not one of ours. */
-    private static JSONObject offer(JSONObject call, List<Tasks.Row> tasks) throws JSONException {
+    private static JSONObject offer(JSONObject call, List<Tasks.Row> tasks, LocalDateTime now) throws JSONException {
         JSONObject input = call.optJSONObject("input");
         if (input == null) input = new JSONObject();
         String to = cut(input.optString("to", "").trim(), 60);
@@ -174,25 +208,79 @@ final class Claude {
                 return yes("Call " + to + "?").put("action", new JSONObject().put("kind", "call").put("to", to));
             case "add_task":
                 if (title.isEmpty()) return yes("What should the task say?");
-                return yes("Add to your tasks: " + title).put("action", new JSONObject().put("kind", "add").put("to", title));
-            case "mark_done": {
-                String wanted = title.toLowerCase(Locale.US);
-                List<Tasks.Row> hits = new ArrayList<>();
-                for (Tasks.Row t : tasks) if (t.title.trim().toLowerCase(Locale.US).equals(wanted)) hits.add(t);
-                if (hits.isEmpty() && !wanted.isEmpty()) {
-                    for (Tasks.Row t : tasks) if (t.title.toLowerCase(Locale.US).contains(wanted)) hits.add(t);
+                {
+                    String due = "";
+                    if (!input.optString("due", "").trim().isEmpty()) {
+                        due = When.tidy(input.optString("due"));
+                        if (due == null) return yes(WHEN_AGAIN);
+                        if (When.past(due, now)) return yes(PAST);
+                    }
+                    boolean urgent = input.optBoolean("urgent", false);
+                    String say = describe(title, due, urgent, now);
+                    return yes("Add to your tasks: " + say).put("action", new JSONObject().put("kind", "add").put("to", title)
+                            .put("due", due).put("urgent", urgent).put("say", say));
                 }
-                if (hits.size() != 1) return yes("I could not tell which task you meant. Say its name again.");
-                return yes("Mark complete: " + hits.get(0).title)
-                        .put("action", new JSONObject().put("kind", "done").put("id", hits.get(0).id).put("to", hits.get(0).title));
+            case "add_event": {
+                if (title.isEmpty()) return yes("What should the event be called?");
+                String start = When.tidy(input.optString("start", ""));
+                if (start == null) return yes(WHEN_AGAIN);
+                if (When.past(start, now)) return yes(PAST);
+                int minutes = input.optInt("minutes", 60);
+                if (minutes < 5 || minutes > 24 * 60) minutes = 60;
+                boolean both = input.optBoolean("also_task", false);
+                String say = title + "\n" + When.say(start, minutes);
+                return yes("Add to your calendar" + (both ? " and tasks" : "") + ": " + flat(say)).put("action", new JSONObject().put("kind", "event").put("to", title)
+                        .put("start", start).put("minutes", minutes).put("both", both).put("urgent", both && input.optBoolean("urgent", false)).put("say", say));
+            }
+            case "change_task": {
+                Tasks.Row t = match(title, tasks);
+                if (t == null) return yes(WHICH_TASK);
+                String due = t.due;
+                String asked = input.optString("due", "").trim();
+                if (asked.equalsIgnoreCase("none")) due = "";
+                else if (!asked.isEmpty()) {
+                    due = When.tidy(asked);
+                    if (due == null) return yes(WHEN_AGAIN);
+                    if (When.past(due, now)) return yes(PAST);
+                }
+                boolean urgent = input.has("urgent") ? input.optBoolean("urgent", false) : t.urgent;
+                if (due.equals(t.due) && urgent == t.urgent) return yes("That task is already set that way: " + describe(t.title, due, urgent, now));
+                String say = describe(t.title, due, urgent, now) + (t.urgent && !urgent ? " (not urgent)" : "") + (!t.due.isEmpty() && due.isEmpty() ? " (no date)" : "");
+                return yes("Change task: " + say).put("action", new JSONObject().put("kind", "change").put("id", t.id).put("to", t.title)
+                        .put("due", due).put("urgent", urgent).put("say", say));
+            }
+            case "mark_done": {
+                Tasks.Row t = match(title, tasks);
+                if (t == null) return yes(WHICH_TASK);
+                return yes("Mark complete: " + t.title).put("action", new JSONObject().put("kind", "done").put("id", t.id).put("to", t.title));
             }
             default:
                 return null;
         }
     }
 
+    private static final String WHEN_AGAIN = "I did not catch the day or time. Say it again with the date.";
+    private static final String PAST = "That time has already passed. Say it again with the date.";
+    private static final String WHICH_TASK = "I could not tell which task you meant. Say its name again.";
+
+    private static String describe(String title, String due, boolean urgent, LocalDateTime now) {
+        String label = Tasks.label(due, urgent, now).label;
+        return label.isEmpty() ? title : title + " (" + label + ")";
+    }
+
+    /** The one open task with this title, or null when none or several could be meant. */
+    private static Tasks.Row match(String title, List<Tasks.Row> tasks) {
+        String wanted = title.toLowerCase(Locale.US);
+        List<Tasks.Row> hits = new ArrayList<>();
+        for (Tasks.Row t : tasks) if (t.title.trim().toLowerCase(Locale.US).equals(wanted)) hits.add(t);
+        if (hits.isEmpty() && !wanted.isEmpty()) {
+            for (Tasks.Row t : tasks) if (t.title.toLowerCase(Locale.US).contains(wanted)) hits.add(t);
+        }
+        return hits.size() == 1 ? hits.get(0) : null;
+    }
+
     private static String system(String now, int count, String tasks, List<String> events, List<String> people,
-                                 List<String> texts, boolean canText, boolean canCall, boolean web) {
+                                 List<String> texts, boolean canText, boolean canCall, boolean web, boolean canEvent) {
         return String.join("\n", Arrays.asList(
                 "You are the user's assistant, answering on smart glasses with a tiny green text display.",
                 "Answer in plain text, no markdown, no lists, no emoji. Keep it under 60 words unless they ask for more.",
@@ -210,7 +298,13 @@ final class Claude {
                 texts.isEmpty() ? "No texts are waiting for them."
                         : "Texts waiting for them (newest first):\n" + String.join("\n", texts)
                         + "\nIf they ask what their texts say, tell them who said what, briefly. To answer one, call reply_text.",
-                "To add a task, call add_task. To check one off, call mark_done. Texts, replies, calls, adding a task and marking one done are only offered to them: they confirm each with a press, so never say it has been sent, added or done.",
+                "To add a task, call add_task. To check one off, call mark_done. To make an open task urgent, or move its date, call change_task. "
+                        + "If they say urgent, important or high priority, pass urgent as true.",
+                canEvent ? "Something at a set clock time goes on the calendar: call add_event. If they say both, or ask for it on their list too, set also_task. "
+                        + "If it has no clock time, or they call it a task or a reminder, call add_task instead, with the day as due if they gave one. Do not ask whether they want a task or an event."
+                        : "You cannot put events on their calendar until they allow it in DailyHUD's Setup on the phone; say so if they ask for the calendar. Otherwise call add_task, with the date and time as due.",
+                "If they say something like Saturday at 8 and the morning or evening is not obvious, ask. Haircuts and appointments at 8 are in the morning.",
+                "Texts, replies, calls, events and every change to a task are only offered to them: they confirm each with a press, so never say it has been sent, added, changed or done.",
                 "When they ask to text or reply to someone and have not said what to say, ask only: What do you want to say? When you need anything else from them, ask one short question.",
                 web ? "You can search the web with web_search. Use it when the answer depends on current or specific facts you are not sure of (news, scores, prices, hours, weather elsewhere); do not search for things you already know. Give the answer only: no links, no source names unless they ask."
                         : "You cannot search the web; say so if asked.",

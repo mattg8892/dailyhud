@@ -2,7 +2,7 @@
 import net from 'node:net'
 export const KEY = 'abcdefghjkmnpqrstuvwxyz2'
 export const phone = {
-  up: true, heard: '', ask: { state: 'done', answer: 'ok' } as Record<string, unknown>, v: 1, addFail: '', today: ['3:00 PM  Dentist'] as string[], tomorrow: ['All day  Trash day', '10:30 AM  Brunch'] as string[],
+  up: true, heard: '', ask: { state: 'done', answer: 'ok' } as Record<string, unknown>, v: 1, addFail: '', eventFail: '', today: ['3:00 PM  Dentist'] as string[], tomorrow: ['All day  Trash day', '10:30 AM  Brunch'] as string[],
   messages: [] as Array<Record<string, unknown>>, tasks: [] as Array<{ id: string; title: string; label: string; today: boolean; urgent?: boolean }>, audio: 0,
   people: [{ id: '7', name: 'Sam' }], call: { ringing: false, who: '', since: 0, canAnswer: true, canDecline: true },
   log: [] as Array<Record<string, unknown>>,
@@ -21,7 +21,9 @@ function handle(q: Record<string, any>): Record<string, unknown> {
       }
       return out
     }
-    case 'taskAdd': if (phone.addFail) return { ok: false, error: phone.addFail }; phone.tasks.push({ id: 't' + phone.tasks.length, title: q.title, label: '', today: false }); changed(); return { ok: true }
+    case 'taskAdd': if (phone.addFail) return { ok: false, error: phone.addFail }; phone.tasks.push({ id: 't' + phone.tasks.length, title: q.title, label: q.urgent ? 'urgent' : '', today: !!q.urgent, urgent: !!q.urgent }); changed(); return { ok: true }
+    case 'taskChange': phone.tasks = phone.tasks.map(t => t.id === q.id ? { ...t, urgent: q.urgent } : t); return { ok: true }
+    case 'eventAdd': return phone.eventFail ? { ok: false, error: phone.eventFail } : { ok: true }
     case 'taskDone': { const n = phone.tasks.length; phone.tasks = phone.tasks.filter(t => t.id !== q.id); return n === phone.tasks.length ? { ok: false, error: 'That task is no longer open' } : { ok: true } }
     case 'reply': case 'ignore': phone.messages = phone.messages.filter(m => m.key !== q.key); return { ok: true }
     case 'audio': phone.audio++; return { ok: true }

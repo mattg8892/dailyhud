@@ -140,6 +140,17 @@ final class Tasks {
         }
     }
 
+    /** Changes the date or the urgency of an open task and leaves its words alone. */
+    static synchronized String change(String id, String due, boolean urgent) {
+        if (!validDue(due)) return "That date did not make sense";
+        List<Task> next = copy();
+        Task task = find(next, id);
+        if (task == null || task.doneAt != 0) return "That task is no longer open";
+        task.due = due;
+        task.urgent = urgent;
+        return save(next);
+    }
+
     static synchronized String setDone(String id, boolean done) {
         List<Task> next = copy();
         Task task = find(next, id);
@@ -197,24 +208,30 @@ final class Tasks {
     }
 
     private static Row row(Task t, LocalDateTime now) {
-        Row r = new Row();
+        Row r = label(t.due, t.urgent, now);
         r.id = t.id;
         r.title = t.title;
-        r.urgent = t.urgent;
-        r.due = t.due;
-        r.today = t.urgent;
+        return r;
+    }
+
+    /** How a task with this date and urgency is described right now, and whether it matters today. */
+    static Row label(String dueOn, boolean urgent, LocalDateTime now) {
+        Row r = new Row();
+        r.urgent = urgent;
+        r.due = dueOn;
+        r.today = urgent;
         String when = "";
-        if (!t.due.isEmpty()) {
-            boolean timed = t.due.length() > 10;
-            LocalDate day = LocalDate.parse(t.due.substring(0, 10));
-            String time = timed ? " " + LocalDateTime.parse(t.due).format(DateTimeFormatter.ofPattern("h:mm a", Locale.US)) : "";
-            boolean late = timed ? LocalDateTime.parse(t.due).isBefore(now) : day.isBefore(now.toLocalDate());
+        if (!dueOn.isEmpty()) {
+            boolean timed = dueOn.length() > 10;
+            LocalDate day = LocalDate.parse(dueOn.substring(0, 10));
+            String time = timed ? " " + LocalDateTime.parse(dueOn).format(DateTimeFormatter.ofPattern("h:mm a", Locale.US)) : "";
+            boolean late = timed ? LocalDateTime.parse(dueOn).isBefore(now) : day.isBefore(now.toLocalDate());
             if (late) { when = "overdue"; r.today = true; }
             else if (day.equals(now.toLocalDate())) { when = "due today" + time; r.today = true; }
             else if (day.equals(now.toLocalDate().plusDays(1))) when = "due tomorrow" + time;
             else when = "due " + day.format(DateTimeFormatter.ofPattern("EEE MMM d", Locale.US)) + time;
         }
-        r.label = t.urgent ? (when.isEmpty() ? "urgent" : "urgent, " + when) : when;
+        r.label = urgent ? (when.isEmpty() ? "urgent" : "urgent, " + when) : when;
         return r;
     }
 

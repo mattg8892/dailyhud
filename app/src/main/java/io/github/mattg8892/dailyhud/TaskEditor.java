@@ -26,6 +26,7 @@ final class TaskEditor {
     private LocalTime time;
     private TextView due;
     private LinearLayout timeRow;
+    private android.widget.Button toCalendar;
 
     TaskEditor(Activity a, Tasks.Row task) {
         this.a = a;
@@ -61,8 +62,20 @@ final class TaskEditor {
         half(timeRow, "No time", () -> { time = null; paint(); });
         box.addView(timeRow, Ui.wide(a, 8));
 
+        toCalendar = Ui.button(a, "Add to calendar", false, () -> {
+            if (!CalendarAdd.allowed(a)) {
+                Ui.ok(a, "First go to Setup and tap \"Allow adding events\".");
+                return;
+            }
+            if (Ui.ok(a, CalendarAdd.add(a, title.getText().toString(), dueText(), 60))) {
+                CalendarAdd.Cal cal = CalendarAdd.chosen(a);
+                android.widget.Toast.makeText(a, "On your calendar" + (cal == null ? "" : ": " + cal.name), android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        box.addView(toCalendar, Ui.wide(a, 8));
+
         CheckBox urgent = new CheckBox(a);
-        urgent.setText("Urgent (stays at the top of Today)");
+        urgent.setText("Urgent (stays on the glasses' dashboard)");
         urgent.setTextColor(Ui.TEXT);
         urgent.setTextSize(16);
         urgent.setMinHeight(Ui.dp(a, 48));
@@ -93,6 +106,7 @@ final class TaskEditor {
     private void paint() {
         due.setText(day == null ? "Due: no date" : "Due: " + day.format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.US))
                 + (time == null ? "" : " at " + time.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))));
+        toCalendar.setVisibility(day == null || time == null ? android.view.View.GONE : android.view.View.VISIBLE);
         timeRow.setVisibility(day == null ? android.view.View.GONE : android.view.View.VISIBLE);
     }
 

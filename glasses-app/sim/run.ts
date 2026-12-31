@@ -88,6 +88,20 @@ const tests: Array<[string, () => Promise<void>]> = [
     await speak('add bread'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmTitle.get(), 'Add this to your tasks?'); assert.ok(!phone.tasks.some(t => t.title === 'Bread'))
     await wait(750); m.press(); await until('home', () => at() === 'home'); assert.ok(phone.tasks.some(t => t.title === 'Bread'))
   }],
+  ['Claude: an appointment goes on the calendar only after Confirm', async () => {
+    phone.log.length = 0; m.collapse(); m.press(); m.press()
+    phone.ask = { state: 'done', answer: 'Add', draft: { kind: 'event', id: '', name: 'Haircut', text: 'Haircut\nSat Jan 2, 8:00 AM', start: '2027-01-02T08:00', minutes: 60, both: false, urgent: false, calendar: 'appointments' } }
+    await speak('haircut Saturday at 8 am'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmTitle.get(), 'Add to calendar (appointments)?'); assert.equal(m.confirmText.get(), 'Haircut\nSat Jan 2, 8:00 AM')
+    assert.ok(!phone.log.some(q => q.op === 'eventAdd')); await wait(750); phone.eventFail = 'No calendar'; m.press(); await until('refusal', () => last() === 'No calendar'); assert.equal(at(), 'offer'); await wait(100)
+    phone.eventFail = ''; m.press(); await until('home', () => at() === 'home'); const e = phone.log.filter(q => q.op === 'eventAdd')[1]; assert.equal(`${e.title} ${e.start} ${e.minutes} ${e.both}`, 'Haircut 2027-01-02T08:00 60 false')
+  }],
+  ['Claude: an urgent task, and making an old one urgent', async () => {
+    m.press(); m.press(); phone.ask = { state: 'done', answer: 'Add', draft: { kind: 'add', id: '', name: 'Call bank', text: 'Call bank (urgent)', due: '', urgent: true } }
+    await speak('add call the bank, make it urgent'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmText.get(), 'Call bank (urgent)'); await wait(750); m.press(); await until('home', () => at() === 'home')
+    assert.ok(phone.tasks.some(t => t.title === 'Call bank' && t.urgent)); phone.log.length = 0
+    m.press(); m.press(); phone.ask = { state: 'done', answer: 'Change', draft: { kind: 'change', id: 'b', name: 'Milk', text: 'Milk (urgent)', due: '', urgent: true } }
+    await speak('make milk urgent'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmTitle.get(), 'Change this task?'); await wait(750); m.press(); await until('home', () => at() === 'home'); assert.ok(phone.log.some(q => q.op === 'taskChange' && q.id === 'b' && q.urgent === true))
+  }],
   ['Claude: cancel sends nothing', async () => {
     m.press(); m.press(); phone.ask = { state: 'done', answer: 'Draft', draft: { kind: 'text', id: '7', name: 'Sam', text: 'Hi' } }
     await speak('text Sam hi'); m.press(); await until('offer', () => at() === 'offer'); await wait(750); go(2); assert.equal(at(), 'dash'); assert.ok(!phone.log.some(q => q.op === 'text'))

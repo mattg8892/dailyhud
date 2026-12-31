@@ -1,7 +1,7 @@
 // Shared state and actions. The glasses and phone screens both read from here.
 import { navigationController, scrollController, speechRecognition, state, storage, Toast, type ScrollController, type State } from 'rapp'
 import { startRecording, type Recording } from './recorder'
-import { askStart, askState, callAction, dialPerson, explain, hub, ignoreMessage, sendReply, taskAdd, taskDone, textPerson, type Draft, type Hub, type Message, type Task } from './link'
+import { askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, type Draft, type Hub, type Message, type Task } from './link'
 
 export const CANNED = [
   'Yes',
@@ -643,8 +643,24 @@ function offerDraft(draft: Draft): void {
     }, again)
   } else if (kind === 'add') {
     askOffer('Add this to your tasks?', draft.text, 'Confirm', async () => {
-      await taskAdd(draft.text)
+      await taskAdd(draft.name, draft.due ?? '', draft.urgent === true)
       Toast.show('Added')
+      collapse()
+      void refresh()
+    }, again)
+  } else if (kind === 'change') {
+    askOffer('Change this task?', draft.text, 'Confirm', async () => {
+      await taskChange(draft.id, draft.due ?? '', draft.urgent === true)
+      Toast.show('Changed')
+      collapse()
+      void refresh()
+    }, again)
+  } else if (kind === 'event') {
+    // The calendar is named, so an event never lands on the wrong one unseen.
+    const where = draft.calendar ? ` (${clip(draft.calendar, 20)})` : ''
+    askOffer(draft.both ? `Add to calendar${where} and tasks?` : `Add to calendar${where}?`, draft.text, 'Confirm', async () => {
+      await eventAdd(draft)
+      Toast.show(draft.both ? 'On your calendar and tasks' : 'On your calendar')
       collapse()
       void refresh()
     }, again)

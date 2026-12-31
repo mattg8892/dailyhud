@@ -82,10 +82,18 @@ export interface Person {
  * contact, a reply to a waiting text, a phone call, or checking off a task.
  */
 export interface Draft {
-  kind?: 'text' | 'reply' | 'call' | 'done' | 'add'
+  kind?: 'text' | 'reply' | 'call' | 'done' | 'add' | 'change' | 'event'
   id: string
   name: string
   text: string
+  /** For a task: its day (or day and time), and whether it is urgent. */
+  due?: string
+  urgent?: boolean
+  /** For a calendar event: when, how long, which calendar, and whether it goes on the tasks too. */
+  start?: string
+  minutes?: number
+  calendar?: string
+  both?: boolean
 }
 
 export interface Task {
@@ -226,9 +234,23 @@ export async function taskDone(id: string): Promise<void> {
 }
 
 /** Adds a task to the list on the phone. */
-export async function taskAdd(title: string): Promise<void> {
-  const reply = await call({ op: 'taskAdd', title }, 14000)
+export async function taskAdd(title: string, due = '', urgent = false): Promise<void> {
+  const reply = await call({ op: 'taskAdd', title, due, urgent }, 14000)
   if (!reply.ok) throw new LinkError('refused', reply.error === 'Unknown request' ? 'Update the DailyHUD phone app first.' : reply.error ?? 'Could not add it')
+}
+
+/** Changes a task's day or urgency. */
+export async function taskChange(id: string, due: string, urgent: boolean): Promise<void> {
+  const reply = await call({ op: 'taskChange', id, due, urgent })
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not change it')
+}
+
+/** Puts an event on the phone's calendar, and on the tasks too when both were asked for. */
+export async function eventAdd(draft: Draft): Promise<void> {
+  const reply = await call({
+    op: 'eventAdd', title: draft.name, start: draft.start ?? '', minutes: draft.minutes ?? 60, both: draft.both === true, urgent: draft.urgent === true,
+  }, 14000)
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not add it')
 }
 
 export async function callAction(action: 'answer' | 'decline'): Promise<void> {

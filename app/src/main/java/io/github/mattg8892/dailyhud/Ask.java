@@ -5,6 +5,7 @@ import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -85,6 +86,8 @@ final class Ask {
                         .put("canText", People.canText(app))
                         .put("canCall", People.canCall(app))
                         .put("texts", texts)
+                        .put("canEvent", CalendarAdd.allowed(app) && CalendarAdd.chosen(app) != null)
+                        .put("localNow", LocalDateTime.now().withNano(0).toString())
                         .put("now", ZonedDateTime.now().format(
                                 DateTimeFormatter.ofPattern("EEEE MMM d yyyy, h:mm a zzz", Locale.US)));
                 JSONObject out = Claude.ask(new Anthropic(ClaudeKey.get(app), 45000), body, Tasks.open());
@@ -125,11 +128,18 @@ final class Ask {
                             text = "Reply to " + match.who + ": " + message;
                         }
                     } else if ("add".equals(kind) && !to.isEmpty()) {
-                        drafted = new JSONObject().put("kind", "add").put("id", "").put("name", to).put("text", to);
-                        text = "Add to your list: " + to;
+                        drafted = new JSONObject().put("kind", "add").put("id", "").put("name", to).put("text", act.optString("say", to))
+                                .put("due", act.optString("due", "")).put("urgent", act.optBoolean("urgent"));
                     } else if ("done".equals(kind) && !act.optString("id", "").isEmpty()) {
                         drafted = new JSONObject().put("kind", "done").put("id", act.optString("id")).put("name", to).put("text", to);
-                        text = "Mark done: " + to;
+                    } else if ("change".equals(kind)) {
+                        drafted = new JSONObject().put("kind", "change").put("id", act.optString("id")).put("name", to).put("text", act.optString("say", to))
+                                .put("due", act.optString("due", "")).put("urgent", act.optBoolean("urgent"));
+                    } else if ("event".equals(kind)) {
+                        CalendarAdd.Cal cal = CalendarAdd.chosen(app);
+                        drafted = new JSONObject().put("kind", "event").put("id", "").put("name", to).put("text", act.optString("say", to))
+                                .put("start", act.optString("start")).put("minutes", act.optInt("minutes", 60))
+                                .put("both", act.optBoolean("both")).put("urgent", act.optBoolean("urgent")).put("calendar", cal == null ? "" : cal.name);
                     }
                 }
             } catch (Exception e) {

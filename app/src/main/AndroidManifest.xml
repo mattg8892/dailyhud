@@ -7,6 +7,8 @@
 
     <!-- Optional, asked for in the app: upcoming events for Next. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Optional: puts an event on the calendar when the user confirms it. -->
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <!-- Optional, asked for in the app: lets Android report the glasses' battery level, if it knows it. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />

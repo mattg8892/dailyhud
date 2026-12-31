@@ -113,6 +113,13 @@ export interface Alert {
   text: string
 }
 
+/** The next turn, while Google Maps is navigating. */
+export interface Nav {
+  distance: string
+  turn: string
+  arrive: string
+}
+
 export interface Hub {
   access: boolean
   messages: Message[]
@@ -125,6 +132,7 @@ export interface Hub {
   people: { allowed: boolean; canText: boolean; canCall: boolean; list: Person[] }
   /** Notifications from other apps picked on the phone, oldest first. */
   alerts?: Alert[]
+  nav?: Nav
   /** False when the phone app is an older version that only knows about texts. */
   full: boolean
 }
@@ -234,6 +242,7 @@ export async function hub(): Promise<Hub> {
     calendar: reply.calendar ?? NOTHING.calendar,
     people: reply.people ?? NOTHING.people,
     alerts: reply.alerts ?? [],
+    nav: reply.nav,
     full: true,
   }
 }

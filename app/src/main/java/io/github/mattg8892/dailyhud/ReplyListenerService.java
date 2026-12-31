@@ -20,6 +20,18 @@ public class ReplyListenerService extends NotificationListenerService {
         }
     }
 
+    /** Directions were just switched on: see whether Maps is already navigating. */
+    static void lookAgain() {
+        ReplyListenerService service = instance;
+        try {
+            StatusBarNotification[] active = service == null ? null : service.getActiveNotifications();
+            if (active == null) return;
+            for (StatusBarNotification sbn : active) if (MapsWatch.take(service, sbn)) Bridge.changed();
+        } catch (RuntimeException ignored) {
+            // Access was turned off meanwhile.
+        }
+    }
+
     /** Apps that have a notification up right now. */
     static java.util.Set<String> showing() {
         java.util.Set<String> out = new java.util.HashSet<>();
@@ -52,6 +64,7 @@ public class ReplyListenerService extends NotificationListenerService {
                 for (StatusBarNotification sbn : active) {
                     MsgStore.put(this, sbn);
                     CallWatch.onPosted(sbn);
+                    MapsWatch.take(this, sbn);
                 }
             }
         } catch (RuntimeException ignored) {
@@ -63,6 +76,7 @@ public class ReplyListenerService extends NotificationListenerService {
     public void onListenerDisconnected() {
         connected = false;
         instance = null;
+        if (Nav.clear()) Bridge.changed();             // old directions are worse than none
     }
 
     @Override
@@ -70,6 +84,7 @@ public class ReplyListenerService extends NotificationListenerService {
         MsgStore.put(this, sbn);
         CallWatch.onPosted(sbn);
         if (AlertApps.take(this, sbn)) Bridge.changed();
+        if (MapsWatch.take(this, sbn)) Bridge.changed();
         if (isCall(sbn)) Bridge.changed();   // texts signal for themselves; this covers a ringing call
     }
 
@@ -92,6 +107,7 @@ public class ReplyListenerService extends NotificationListenerService {
             if (mine) MsgStore.markGone(sbn.getKey());
             else MsgStore.forget(sbn.getKey());
             if (Alerts.removed(sbn.getKey())) Bridge.changed();
+            if (Nav.removed(sbn.getKey())) Bridge.changed();
         }
         CallWatch.onRemoved(sbn);
         if (isCall(sbn)) Bridge.changed();

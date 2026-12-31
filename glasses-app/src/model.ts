@@ -36,6 +36,9 @@ export const bellCount = state('')
 export const cornerBattery = state('')    // "Glasses 76%" or "Phone 82%"
 export const cornerLine = state('')       // the one centered line: time, date, temperature, battery
 export const peek = state('')
+export const navDistance = state('')
+export const navTurn = state('')
+export const navArrive = state('')
 
 // The dashboard and its cards
 export const dashTitle = state('')
@@ -888,7 +891,13 @@ function showHome(): void {
   // Under the clock: missed calls, else a problem to fix.
   const n = info.missed.length
   const missedLine = n > 0 ? `Missed call: ${clip(info.missed[n - 1], 30)}${n > 1 ? ` (+${n - 1})` : ''}` : ''
-  put(peek, missedLine || notice)
+  // While Google Maps is navigating, the next turn stays up here instead. If the phone is lost the
+  // directions go too: an old turn is worse than none.
+  const go = notice ? undefined : info.nav
+  put(navDistance, go ? go.distance || 'Next' : '')
+  put(navTurn, go ? clip(go.turn, 70) : '')
+  put(navArrive, go ? clip(missedLine || go.arrive, 44) : '')
+  put(peek, go ? '' : missedLine || notice)
 }
 
 // ---- The new-text card ---------------------------------------------------------------
@@ -1514,6 +1523,7 @@ async function refreshOnce(): Promise<void> {
     // One slow or dropped check is normal. Only call it a problem after three in a row.
     if (++misses < 3) return
     messages = []
+    info.nav = undefined
     clearPaging()
     put(inboxTitle, 'Not connected')
     put(inboxText, why)

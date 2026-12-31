@@ -1,7 +1,7 @@
 import { Column, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
   BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
-  confirmYes, cornerLine, dashText, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
+  confirmYes, cornerLine, dashText, navArrive, navDistance, navTurn, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
 import { noteKey } from './crown'
@@ -107,7 +107,15 @@ function Home(): UI {
     Space(8),
     // A fixed box: it starts out empty, and an empty line with no size of its own has no room to
     // show a line that arrives later.
-    Text({ str: peek, maxLines: 3, align: 'center' }).style({ width: FULL, height: 100, fontSize: 24, textColor: GREEN }),
+    // The same goes for the directions, which lie over it: only one of the two ever holds words.
+    Stack({ gravity: 'topCenter' }, [
+      Text({ str: peek, maxLines: 3, align: 'center', gravity: 'topCenter' }).style({ width: 508, height: 160, fontSize: 24, textColor: GREEN }),
+      Column({ align: 'center' }, [
+        Text({ str: navDistance, maxLines: 1, align: 'center', gravity: 'center' }).style({ width: 508, height: 60, fontSize: 46, textColor: GREEN }),
+        Text({ str: navTurn, maxLines: 2, align: 'center', gravity: 'topCenter' }).style({ width: 508, height: 70, fontSize: 26, textColor: GREEN }),
+        Text({ str: navArrive, maxLines: 1, align: 'center', gravity: 'center' }).style({ width: 508, height: 26, fontSize: 18, textColor: DIM }),
+      ]).style({ width: 508, height: 160 }),
+    ]).style({ width: 508, height: 160 }),
   ]).style(SCREEN)
 }
 

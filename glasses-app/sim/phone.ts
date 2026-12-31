@@ -4,6 +4,7 @@ export const KEY = 'abcdefghjkmnpqrstuvwxyz2'
 export const phone = {
   up: true, heard: '', ask: { state: 'done', answer: 'ok' } as Record<string, unknown>, v: 1, addFail: '', eventFail: '', today: ['3:00 PM  Dentist'] as string[], tomorrow: ['All day  Trash day', '10:30 AM  Brunch'] as string[],
   messages: [] as Array<Record<string, unknown>>, tasks: [] as Array<{ id: string; title: string; label: string; today: boolean; urgent?: boolean }>, audio: 0,
+  nav: undefined as undefined | { distance: string; turn: string; arrive: string },
   alerts: [] as Array<{ id: string; app: string; text: string }>,
   people: [{ id: '7', name: 'Sam' }], call: { ringing: false, who: '', since: 0, canAnswer: true, canDecline: true },
   log: [] as Array<Record<string, unknown>>,
@@ -18,7 +19,7 @@ function handle(q: Record<string, any>): Record<string, unknown> {
       const out: Record<string, unknown> = {
         ok: true, access: true, messages: phone.messages, call: phone.call, missed: [], battery: { phone: 80, glasses: -1 },
         today: { state: 'ok', problem: '', open: phone.tasks.length, due: phone.tasks.filter(t => t.today).length, tasks: phone.tasks.slice(0, 12) },
-        people: { allowed: true, canText: true, canCall: true, list: phone.people }, calendar: { allowed: true, today: phone.today, tomorrow: phone.tomorrow }, alerts: phone.alerts,
+        people: { allowed: true, canText: true, canCall: true, list: phone.people }, calendar: { allowed: true, today: phone.today, tomorrow: phone.tomorrow }, alerts: phone.alerts, nav: phone.nav,
       }
       return out
     }

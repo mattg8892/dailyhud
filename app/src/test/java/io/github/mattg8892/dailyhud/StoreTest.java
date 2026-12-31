@@ -121,6 +121,32 @@ public class StoreTest {
         return out.toString();
     }
 
+    private static String nav(String title, String text, String small) {
+        Nav.Step s = Nav.parse(title, text, small);
+        return s.distance + "|" + s.turn + "|" + s.arrive;
+    }
+
+    @Test public void directionsHoweverMapsWordsThem() {
+        assertEquals("500 ft|Turn right onto Green Bay Rd|10:45 AM ETA", nav("500 ft", "Turn right onto Green Bay Rd", "10:45 AM ETA"));
+        assertEquals("0.3 mi|Green Bay Rd|12 min · 3.4 mi · 10:45 AM ETA", nav("0.3\u00a0mi - Green Bay Rd", "", "12 min · 3.4 mi · 10:45 AM ETA"));
+        assertEquals("200 m|Turn left|", nav("In 200 m, Turn left", "", ""));
+        assertEquals("1.2 mi|Merge onto I-94 E|", nav("Merge onto I-94 E", "1.2 mi", ""));
+        assertEquals("|Head north on 4th St|12 min · 3.4 mi · 10:45 AM", nav("Head north on 4th St", "12 min · 3.4 mi · 10:45 AM", ""));
+        assertEquals("½ mi|Take exit 344|", nav("½ mi · Take exit 344", "", ""));
+        assertEquals("|Turn right onto 60th St|", nav("Turn right onto 60th St", "", ""));
+        assertEquals("a street name with a number is no distance", "|Continue on 7 Mile Rd|", nav("Continue on 7 Mile Rd", "", ""));
+    }
+
+    @Test public void directionsComeAndGo() {
+        Nav.clear();
+        assertTrue(Nav.put("k", "500 ft", "Turn right", "", "raw"));
+        assertFalse(Nav.put("k", "500 ft", "Turn right", "", "raw"));
+        assertTrue(Nav.put("k", "450 ft", "Turn right", "", "raw"));
+        assertFalse(Nav.removed("other"));
+        assertTrue(Nav.removed("k"));
+        assertNull(Nav.now());
+    }
+
     @Test public void damagedNotesAreLeftAlone() throws Exception {
         Disk.write(new File(dir, "notes.json"), "{oops");
         reopen();

@@ -102,6 +102,14 @@ const tests: Array<[string, () => Promise<void>]> = [
   ['another app: never interrupts an open screen', async () => {
     m.press(); phone.alerts = [{ id: 'a5', app: 'Claude', text: 'Later' }]; await m.refresh(); assert.equal(at(), 'dash'); m.collapse(); await m.refresh(); assert.equal(at(), 'alert'); m.press(); await wait(100)
   }],
+  ['directions: stay up, count down, step aside for a text, and go when done', async () => {
+    m.collapse(); phone.nav = { distance: '500 ft', turn: 'Turn right onto Green Bay Rd', arrive: '10:45 AM' }; await m.refresh()
+    assert.equal(at(), 'home'); assert.equal(m.navDistance.get(), '500 ft'); assert.equal(m.navTurn.get(), 'Turn right onto Green Bay Rd'); assert.equal(m.navArrive.get(), '10:45 AM'); assert.equal(m.peek.get(), '')
+    phone.nav.distance = '450 ft'; await m.refresh(); assert.equal(m.navDistance.get(), '450 ft')
+    phone.messages = [{ key: 'k30', who: 'Ann', app: 'Messages', text: 'Hi', when: 50, gone: false }]; await m.refresh(); assert.equal(at(), 'card'); phone.nav.distance = '300 ft'; phone.messages = []; await m.refresh(); assert.equal(at(), 'home'); assert.equal(m.navDistance.get(), '300 ft')
+    phone.up = false; await m.refresh(); await m.refresh(); await m.refresh(); assert.equal(m.navDistance.get(), '', 'no old directions when the phone is lost'); assert.match(m.peek.get(), /not reachable/); phone.up = true; await m.refresh(); assert.equal(m.navDistance.get(), '300 ft')
+    phone.nav = undefined; await m.refresh(); assert.equal(m.navTurn.get(), '')
+  }],
   ['Claude: add a task needs Confirm', async () => {
     m.press(); m.press(); assert.equal(at(), 'dictate'); phone.ask = { state: 'done', answer: 'Add to your list: Bread', draft: { kind: 'add', id: '', name: 'Bread', text: 'Bread' } }
     await speak('add bread'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmTitle.get(), 'Add this to your tasks?'); assert.ok(!phone.tasks.some(t => t.title === 'Bread'))

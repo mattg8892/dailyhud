@@ -23,7 +23,7 @@ iPhone is not supported: it does not let an app see or answer other apps' notifi
 
 There is no DailyHUD server, account, ads or analytics. Tasks and your key stay on your phone; the key is encrypted with Android's Keystore.
 
-Notifications from other apps go only to your glasses, never to Anthropic.
+Notifications from other apps and Google Maps directions go only to your glasses, never to Anthropic.
 
 What leaves the phone:
 

@@ -35,7 +35,7 @@ final class Setup {
     String signature() {
         return MainActivity.hasAccess(a) + "," + ReplyListenerService.connected + "," + linkLine() + "," + ClaudeKey.isSet(a) + ","
                 + Transcriber.allowed(a) + People.canRead(a) + People.canText(a) + People.canCall(a)
-                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine;
+                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + MapsWatch.on(a) + Nav.raw() + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine;
     }
 
     void draw(LinearLayout list) {
@@ -110,9 +110,23 @@ final class Setup {
         if (access) add(c, "Choose apps", false, () -> AlertApps.choose(a, redraw));
         else note(c, "Do step 1 first.");
 
+        boolean maps = MapsWatch.on(a);
+        c = card("8. Google Maps directions", maps, maps ? "On. Start directions in Google Maps and the next turn shows on the glasses' clock screen." : "Shows the next turn and the distance to it on the glasses while Google Maps is navigating.");
+        note(c, "It can run a moment behind and depends on how Google Maps words things. Follow the road, the signs and your car first.");
+        if (access) add(c, maps ? "Turn off" : "Turn on", !maps, () -> { MapsWatch.set(a, !maps); redraw.run(); });
+        else note(c, "Do step 1 first.");
+        if (maps && !Nav.raw().isEmpty()) {
+            note(c, "What Google Maps last sent:\n" + Nav.raw()).setTextIsSelectable(true);
+            add(c, "Copy this", false, () -> {
+                ClipboardManager board = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+                board.setPrimaryClip(ClipData.newPlainText("Directions", Nav.raw()));
+                say("Copied");
+            });
+        }
+
         boolean near = PhoneInfo.canReadBluetooth(a);
         int glasses = PhoneInfo.glassesBattery(a);
-        c = card("8. Glasses battery", near, !near ? "Lets DailyHUD look for the glasses' battery level."
+        c = card("9. Glasses battery", near, !near ? "Lets DailyHUD look for the glasses' battery level."
                 : glasses >= 0 ? "Glasses " + glasses + "%." : "Android is not reporting the glasses' battery, so the glasses show the phone's.");
         if (!near && Build.VERSION.SDK_INT >= 31) add(c, "Allow nearby devices", false, () -> ask(Manifest.permission.BLUETOOTH_CONNECT));
 

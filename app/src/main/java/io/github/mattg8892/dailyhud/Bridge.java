@@ -231,6 +231,8 @@ final class Bridge {
                 JSONArray alerts = new JSONArray();
                 for (Alerts.Alert a : Alerts.list(System.currentTimeMillis())) alerts.put(new JSONObject().put("id", a.id).put("app", a.app).put("text", a.text));
                 out.put("alerts", alerts);
+                Nav.Step step = Nav.now();
+                if (step != null) out.put("nav", new JSONObject().put("distance", step.distance).put("turn", step.turn).put("arrive", step.arrive));
                 return out;
             }
             case "alertDone":

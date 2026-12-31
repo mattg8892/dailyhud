@@ -123,7 +123,7 @@ final class Setup {
             add(c, "Remove key", false, () -> Ui.sure(a, "Remove your TomTom key?", "DailyHUD's own directions stop working until you add a key again.", "Remove", () -> { Trip.stop(); TomTomKey.remove(a); Bridge.changed(); redraw.run(); }));
         } else {
             add(c, "Add your key", true, this::enterTomTom);
-            add(c, "Get a free key from TomTom", false, () -> MainActivity.browse(a, "https://developer.tomtom.com/"));
+            add(c, "Get a free key from TomTom", false, () -> MainActivity.browse(a, "https://my.tomtom.com/"));
         }
 
         boolean maps = MapsWatch.on(a);
@@ -195,7 +195,7 @@ final class Setup {
 
     private void enterTomTom() {
         enter("Your TomTom key", "TomTom API key", "Paste the API key from your TomTom developer account. It is tried once with TomTom, then saved encrypted on this phone.",
-                "[A-Za-z0-9]{20,64}", "That does not look like a TomTom key. It is one long run of letters and numbers.",
+                TomTom.KEY_SHAPE, "That is not the whole key. On my.tomtom.com go to Keys, then API & SDK Keys, and tap the key itself to copy it.",
                 key -> new TomTom(key, Web::get).check(), key -> TomTomKey.save(a, key));
     }
 
@@ -215,7 +215,7 @@ final class Setup {
         d.show();
         Button save = d.getButton(AlertDialog.BUTTON_POSITIVE);
         save.setOnClickListener(v -> {
-            final String key = field.getText().toString().trim();
+            final String key = field.getText().toString().replaceAll("[\\s\\u200b\\u200e\\u200f\\ufeff]+", "");
             if (!key.matches(shape)) {
                 line.setText(wrongShape);
                 line.setTextColor(Ui.AMBER);

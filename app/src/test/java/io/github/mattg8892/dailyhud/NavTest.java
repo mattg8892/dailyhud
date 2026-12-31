@@ -113,6 +113,11 @@ public class NavTest {
         assertTrue(asked.get(0), asked.get(0).startsWith("https://api.tomtom.com/search/2/search/Home%20Depot%205.json?"));
     }
 
+    @Test public void keysOfAnyKindAreTried() {
+        for (String k : new String[] {"AbCdEf0123456789AbCdEf0123456789", "0a1b2c3d-1111-2222-3333-444455556666", "tt_live.abc_DEF-123456789~x="}) assertTrue(k, k.matches(TomTom.KEY_SHAPE));
+        for (String k : new String[] {"", "abc", "AbCdEf012345…", "AbCdEf0123456789...", "https://my.tomtom.com/keys", "My first API key"}) assertFalse(k, k.matches(TomTom.KEY_SHAPE));
+    }
+
     @Test public void nothingNearbyLooksFurther() throws Exception {
         List<String> asked = new ArrayList<>();
         assertTrue(says(200, "{\"results\":[]}", asked).find("Nowhere", 42, -87).isEmpty());

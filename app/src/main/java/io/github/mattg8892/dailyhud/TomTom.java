@@ -27,6 +27,9 @@ final class TomTom {
 
     static final String NO_KEY = "Directions need a TomTom key. Open DailyHUD on the phone, then Setup, then Directions.";
 
+    /** Anything that could be a whole key. TomTom itself says whether it is one. "abc…" is the shortened form on its site. */
+    static final String KEY_SHAPE = "(?!https?:)[!-~]{12,300}(?<!\\.\\.\\.)";
+
     private static final String BASE = "https://api.tomtom.com/";
     private final String key;
     private final Web.Get web;

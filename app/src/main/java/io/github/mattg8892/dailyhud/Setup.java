@@ -111,12 +111,12 @@ final class Setup {
         else note(c, "Do step 1 first.");
 
         boolean way = TomTomKey.isSet(a);
-        c = card("8. Directions with a mini map", way, way ? "Ready. Press Claude on the glasses and say \"take me to\" and a place." : "Turn-by-turn directions with a mini map on the glasses. Needs your own free TomTom key, and Claude (step 4) to start them by voice.");
+        c = card("8. Directions with a mini map", way, way ? "Ready. Press Claude on the glasses and say \"take me to\" and a place, or use the Go tab here." : "Turn-by-turn directions with a mini map on the glasses. Needs your own free TomTom key, and Claude (step 4) to start them by voice.");
         if (!Trip.to().isEmpty()) {
             note(c, "Navigating to " + Trip.to() + ".");
             add(c, "End directions", true, () -> { if (Trip.stop()) Bridge.changed(); redraw.run(); });
         }
-        note(c, "What is sent: where you are and where you are going, to TomTom, for the route. The streets on the mini map come from OpenFreeMap, which can tell roughly what area you are in. "
+        note(c, "What is sent: where you are and where you are going, to TomTom, for the route. The streets on the mini map come from OpenFreeMap, which can tell roughly what area you are in or looking at. On the Go tab, location is optional and only used while that screen is open. "
                 + "The glasses app also needs location allowed in the RayNeo app. Follow the road, the signs and your car first.");
         if (way) {
             add(c, "Change key", false, this::enterTomTom);

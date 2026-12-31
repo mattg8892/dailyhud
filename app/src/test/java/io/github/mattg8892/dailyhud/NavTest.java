@@ -113,6 +113,17 @@ public class NavTest {
         assertTrue(asked.get(0), asked.get(0).startsWith("https://api.tomtom.com/search/2/search/Home%20Depot%205.json?"));
     }
 
+    @Test public void aPinGetsAnAddressWhenThereIsOne() throws Exception {
+        List<String> asked = new ArrayList<>();
+        assertEquals("1 Main St, Springfield", says(200, "{\"addresses\":[{\"address\":{\"freeformAddress\":\"1 Main St, Springfield\"}}]}", asked).address(42.5, -87.25));
+        assertTrue(asked.get(0), asked.get(0).startsWith("https://api.tomtom.com/search/2/reverseGeocode/42.500000,-87.250000.json?"));
+        assertEquals("", says(200, "{\"addresses\":[]}", asked).address(42.5, -87.25));
+        assertEquals("", says(500, "", asked).address(42.5, -87.25));
+        asked.clear();
+        says(200, "{\"results\":[]}", asked).find("Main St");
+        assertFalse("no location is made up", asked.get(0).contains("lat="));
+    }
+
     @Test public void keysOfAnyKindAreTried() {
         for (String k : new String[] {"AbCdEf0123456789AbCdEf0123456789", "0a1b2c3d-1111-2222-3333-444455556666", "tt_live.abc_DEF-123456789~x="}) assertTrue(k, k.matches(TomTom.KEY_SHAPE));
         for (String k : new String[] {"", "abc", "AbCdEf012345…", "AbCdEf0123456789...", "https://my.tomtom.com/keys", "My first API key"}) assertFalse(k, k.matches(TomTom.KEY_SHAPE));
@@ -193,5 +204,22 @@ public class NavTest {
             assertTrue(near.length() > 20);
             assertTrue(points <= 950);
         }
+    }
+
+    /** The Go map's style is still there, and everything it loads comes from the one host the app allows. */
+    @Test public void theRealMapStyle() throws Exception {
+        Assume.assumeTrue("1".equals(System.getenv("LIVE_MAP")));
+        Web.Answer a = Web.get("https://tiles.openfreemap.org/styles/liberty");
+        assertEquals(200, a.status);
+        JSONObject style = new JSONObject(new String(a.body, StandardCharsets.UTF_8));
+        List<String> all = new ArrayList<>();
+        all.add(style.getString("sprite"));
+        all.add(style.getString("glyphs"));
+        for (java.util.Iterator<String> it = style.getJSONObject("sources").keys(); it.hasNext(); ) {
+            JSONObject source = style.getJSONObject("sources").getJSONObject(it.next());
+            all.add(source.has("url") ? source.getString("url") : source.getJSONArray("tiles").getString(0));
+        }
+        System.out.println("live map, style loads: " + all);
+        for (String u : all) assertTrue(u, u.startsWith("https://tiles.openfreemap.org/"));
     }
 }

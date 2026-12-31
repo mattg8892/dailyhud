@@ -44,9 +44,27 @@ final class TomTom {
         return near.isEmpty() ? search(q, lat, lon, 0) : near;
     }
 
+    /** The same without knowing where you are. */
+    List<Place> find(String words) throws Exception {
+        String q = words.replaceAll("\\s+", " ").trim();
+        if (q.isEmpty()) throw new Refused("Where to?");
+        return search(q, Double.NaN, Double.NaN, 0);
+    }
+
+    /** The street address at a spot, or "" when there is none to be had. */
+    String address(double lat, double lon) {
+        try {
+            JSONArray all = ask(BASE + "search/2/reverseGeocode/" + String.format(Locale.US, "%.6f,%.6f", lat, lon) + ".json?language=en-US").optJSONArray("addresses");
+            JSONObject a = all == null || all.length() == 0 ? null : all.getJSONObject(0).optJSONObject("address");
+            return a == null ? "" : a.optString("freeformAddress", "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private List<Place> search(String q, double lat, double lon, int radius) throws Exception {
         String text = URLEncoder.encode(q, "UTF-8").replace("+", "%20").replace("%2F", "%20");
-        JSONObject out = ask(BASE + "search/2/search/" + text + ".json?limit=10&language=en-US" + String.format(Locale.US, "&lat=%.5f&lon=%.5f", lat, lon)
+        JSONObject out = ask(BASE + "search/2/search/" + text + ".json?limit=10&language=en-US" + (Double.isNaN(lat) ? "" : String.format(Locale.US, "&lat=%.5f&lon=%.5f", lat, lon))
                 + (radius > 0 ? "&radius=" + radius : ""));
         List<Place> all = new ArrayList<>();
         List<Double> scores = new ArrayList<>();
@@ -66,7 +84,7 @@ final class TomTom {
             JSONObject door = doors == null || doors.length() == 0 ? null : doors.getJSONObject(0).optJSONObject("position");
             p.lat = (door == null ? at : door).optDouble("lat");
             p.lon = (door == null ? at : door).optDouble("lon");
-            p.meters = Geo.meters(lat, lon, p.lat, p.lon);
+            p.meters = Double.isNaN(lat) ? 0 : Geo.meters(lat, lon, p.lat, p.lon);
             all.add(p);
             scores.add(r.optDouble("score", 0));
         }

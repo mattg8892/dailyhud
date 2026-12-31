@@ -23,10 +23,10 @@ import android.widget.Toast;
 
 import java.util.List;
 
-/** The phone app: Tasks, Texts and Setup. Back from any other tab goes to Tasks. */
+/** The phone app: Tasks, Texts, Go (a screen of its own) and Setup. Back from any other tab goes to Tasks. */
 public class MainActivity extends Activity {
 
-    private static final String[] TABS = {"Tasks", "Texts", "Setup"};
+    private static final String[] TABS = {"Tasks", "Texts", "Setup", "Go"};
     private int tab;
     private boolean showDone;
     private LinearLayout page;          // the tab that is up
@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
         Local.open(this);
         setup = new Setup(this, this::redraw);
         if (saved != null) {
-            tab = Math.min(saved.getInt("tab", 0), TABS.length - 1);
+            tab = Math.min(saved.getInt("tab", 0), 2);
             showDone = saved.getBoolean("showDone", false);
             taskDraft = saved.getString("taskDraft", "");
         } else if (!hasAccess(this) && Bridge.lastContact == 0 && Tasks.open().isEmpty()) {
@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
 
         LinearLayout bar = Ui.row(this);
         bar.setBackgroundColor(Ui.CARD);
-        for (int i = 0; i < TABS.length; i++) {
+        for (int i : new int[] {0, 1, 3, 2}) {
             final int n = i;
             TextView t = Ui.text(this, TABS[i], 15, Ui.SOFT);
             t.setGravity(Gravity.CENTER);
@@ -134,6 +134,7 @@ public class MainActivity extends Activity {
     }
 
     private void open(int n) {
+        if (n == 3) { startActivity(new Intent(this, GoActivity.class)); return; }
         tab = n;
         for (int i = 0; i < tabs.length; i++) {
             tabs[i].setTextColor(i == n ? Ui.GREEN : Ui.SOFT);

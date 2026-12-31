@@ -24,6 +24,11 @@
          recognizer, even though here it transcribes a recording from the glasses and not the phone's mic. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Optional, asked for on the Go screen and used only while it is open: starts the map where you are and finds places nearby. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+
     <!-- Lets the app show the name of the app a message came from, and find the phone's speech recognizer. -->
     <queries>
         <intent>
@@ -51,6 +56,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".GoActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ReplyActivity"

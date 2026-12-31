@@ -127,6 +127,10 @@ final class Trip {
         }
     }
 
+    static String far(double meters) {
+        return miles() ? String.format(Locale.US, meters < 16_000 ? "%.1f mi" : "%.0f mi", meters / 1609.344) : String.format(Locale.US, meters < 10_000 ? "%.1f km" : "%.0f km", meters / 1000);
+    }
+
     private static boolean miles() {
         String c = Locale.getDefault().getCountry();
         return c.isEmpty() || c.equals("US") || c.equals("GB") || c.equals("LR") || c.equals("MM");

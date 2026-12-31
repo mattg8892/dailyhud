@@ -297,6 +297,17 @@ const tests: Array<[string, () => Promise<void>]> = [
     for (const [t, rest] of yes) assert.equal(voice.afterWake(t), rest, t)
     for (const t of ['', 'claude is great', 'they said hey claude', 'a quad of them', 'hey you', 'he called me yesterday', 'okay cool', 'hey Claudette hi']) assert.equal(voice.afterWake(t), undefined, t)
   }],
+  ['voice: wake words of your own', async () => {
+    for (const bad of ['abc', 'ok', 'send it', 'Tomorrow', 'next one', 'there', 'one two three four five six']) assert.notEqual(await voice.saveWake(bad), '', bad)
+    assert.equal(voice.wakeName(), 'Hey Claude', 'a bad one changes nothing')
+    const check = (t: string, rest: string | undefined) => assert.equal(voice.afterWake(t), rest, `"${t}" with ${voice.wakeName()}`)
+    assert.equal(await voice.saveWake('  Jarvis '), ''); assert.equal(voice.wakeText.get(), 'Jarvis'); assert.equal(store.get('wake'), 'Jarvis'); assert.match(voice.voiceHelp.get(), /^Say "Jarvis"/)
+    check('Jarvis', ''); check('Jervis, open texts', 'open texts'); check('Hey Jarvis what time is it?', 'what time is it?'); check('Hey Claude texts', undefined); check('I like Jarvis', undefined); check('harvest the corn', undefined); check('', undefined)
+    assert.equal(await voice.saveWake('Yo Glasses'), ''); check('yo glasses tomorrow', 'tomorrow'); check('Yoglasses close', 'close'); check('your glasses are nice', undefined); check('glasses', undefined)
+    assert.equal(await voice.saveWake('R2-D2'), ''); check('R2 D2 texts', 'texts'); check('r2d2', '')
+    assert.equal(await voice.saveWake('Okay Computer'), ''); check('OK computer call Sam', 'call Sam'); await voice.loadVoice(); assert.equal(voice.wakeName(), 'Okay Computer')
+    assert.equal(await voice.saveWake('  '), ''); assert.equal(voice.wakeText.get(), 'Hey Claude'); check('Hey Claude texts', 'texts'); assert.equal(store.get('wake'), '')
+  }],
   ['voice: buttons are whole sentences, never words in passing', async () => {
     m.collapse(); await m.refresh()
     for (const [t, r] of [['Send it.', 'offer'], ['Yes', 'offer'], ['cancel', 'offer'], ['next', 'offer'], ['try again', 'dictate'], ['Reply', 'card'], ['ignore', 'card'], ['reply on my way', 'card'], ['open my texts', 'dash'], ['tomorrow please', 'dash'], ['call Sam', 'dash'], ['close', 'answer'], ['mark it done', 'tasks'], ['decline', 'call'], ['end directions', 'answer']] as const) assert.ok(voice.command(t, r), `${t} on ${r}`)
@@ -307,7 +318,7 @@ const tests: Array<[string, () => Promise<void>]> = [
     mic.auto = false; phone.messages = []; phone.log.length = 0; phone.local.length = 0; voice.toggleVoice(); await until('ear', () => mic.open === 1); await until('dot', () => voice.micDot.get() > 0)
     const talk = async (words: string, ms = 700) => { await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); await wait(350); phone.heard = words; mic.talk(ms); await wait(ms + 1500) }
     await talk('and then we went to the store'); assert.equal(at(), 'home'); assert.ok(phone.local.length > 0 && phone.local.every(x => x), 'worked out on the phone only'); assert.ok(!phone.log.some(q => q.op === 'ask'), 'nothing goes to Claude')
-    await talk('texts'); assert.equal(at(), 'home', 'needs Hey Claude on the clock screen')
+    await talk('texts'); assert.equal(at(), 'home', 'needs Hey Claude on the clock screen'); await voice.saveWake('Jarvis'); await talk('Hey Claude, tomorrow'); assert.equal(at(), 'home'); await talk('Jarvis, tomorrow'); assert.equal(at(), 'calendar'); assert.equal(phone.expect, 'Jarvis'); await talk('close'); await voice.saveWake('')
     await talk('Hey Claude, tomorrow'); assert.equal(at(), 'calendar'); assert.match(m.calTitle.get(), /^Tomorrow/)
     await talk('back'); assert.equal(at(), 'dash'); await talk('tasks'); assert.equal(at(), 'tasks'); await talk('close'); assert.equal(at(), 'home')
     phone.messages = [{ key: 'v1', who: 'Ann', app: 'Messages', text: 'Where are you?', when: 90, gone: false }]; await m.refresh(); assert.equal(at(), 'card')

@@ -316,11 +316,11 @@ export async function openEar(on: EarEvents): Promise<() => Promise<void>> {
 }
 
 /** The words in a piece of sound, worked out on the phone itself. '' when there are none. */
-export async function wordsIn(sound: Uint8Array): Promise<string> {
+export async function wordsIn(sound: Uint8Array, expect: string): Promise<string> {
   const id = `v${Date.now().toString(36)}${(counter++).toString(36)}`
   let seq = 0
   for (let at = 0; at < sound.length; at += PIECE_BYTES * 2) await sendAudio(id, seq++, base64(sound.subarray(at, at + PIECE_BYTES * 2)))
-  await startTranscribe(id, seq, true)
+  await startTranscribe(id, seq, true, expect)
   const began = Date.now()
   for (;;) {
     await new Promise<void>(resolve => setTimeout(resolve, 150))

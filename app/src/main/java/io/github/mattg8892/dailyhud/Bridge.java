@@ -296,7 +296,7 @@ final class Bridge {
                 return out.put("ok", false).put("error", failed);
             }
             case "transcribe": {
-                String failed = Transcriber.start(app, in.optString("id", ""), in.optInt("parts", 0), in.optBoolean("local", false));
+                String failed = Transcriber.start(app, in.optString("id", ""), in.optInt("parts", 0), in.optBoolean("local", false), in.optString("expect", ""));
                 if (failed == null) return out.put("ok", true);
                 return out.put("ok", false).put("error", failed);
             }

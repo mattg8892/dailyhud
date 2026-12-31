@@ -1,6 +1,6 @@
 // Voice control: everything the crown can do, by voice. Off unless it is turned on.
 //
-// On the clock screen it waits for "Hey Claude". On any other screen the buttons can simply be said, because
+// On the clock screen it waits for "Hey Claude", or whatever wake words the user picked. On any other screen the buttons can simply be said, because
 // something is up that you are looking at. A sentence that is not one of the commands does nothing there.
 //
 // Whatever is heard is turned into words on the phone itself. Only what follows "Hey Claude" (or an answer
@@ -23,8 +23,84 @@ export function tidy(text: string): string {
 // The phone does not always spell the name right, so what it tends to write instead counts too.
 const WAKE = /^(?:(?:um|uh|so|and|oh) )?(?:(?:hey|hay|hi|ok|okay|yo) ?(?:there )?(?:claude|claud|clod|cloud|clouds|clawed|claudes|clyde|klaus|claus|quad|called|clot|clog)|(?:a|he|hey) (?:claude|claud|cloud))\b ?/
 
-/** What follows "Hey Claude", '' when nothing does, or undefined when it was not said. */
+export const DEFAULT_WAKE = 'Hey Claude'
+/** The user's own wake words, or '' for the usual ones. */
+let custom = ''
+export const wakeText = state(DEFAULT_WAKE)            // the box on the phone page
+export const voiceHelp = state('')
+export function wakeName(): string { return custom || DEFAULT_WAKE }
+
+/** How many letters have to change to turn one word into the other. */
+function apart(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    row = next
+  }
+  return row[b.length]
+}
+
+/** The same for wake words of the user's own. A letter or two may differ: names are often spelled another way. */
+function afterCustom(text: string): string | undefined {
+  const words = text.trim().split(/[\s,]+/)
+  const plainly = (w: string): string => tidy(w).replace(/\bokay\b/g, 'ok').replace(/ /g, '')
+  const each = custom.split(/[\s,]+/).map(plainly).filter(w => w)
+  const want = each.join('')
+  const slack = want.length >= 9 ? 2 : want.length >= 5 ? 1 : 0
+  const count = each.length
+  const plain = words.map(plainly)
+  let from = /^(um|uh|so|and|oh)$/.test(plain[0]) ? 1 : 0
+  const starts = [from]
+  // "Hey" in front of it is fine too.
+  if (/^(hey|hi|ok|okay|yo)$/.test(plain[from] ?? '')) starts.push(++from)
+  let best: { at: number; off: number } | undefined
+  for (const s of starts) {
+    for (let k = Math.max(1, count - 1); k <= count + 1 && s + k <= words.length; k++) {
+      const off = apart(plain.slice(s, s + k).join(''), want)
+      // Word for word, each has to be close by itself: "your glasses" is not "yo glasses".
+      const fits = k === count ? each.every((w, i) => apart(plain[s + i], w) <= (w.length < 3 ? 0 : w.length < 7 ? 1 : 2)) : off <= 1
+      if (fits && off <= slack && (!best || off < best.off)) best = { at: s + k, off }
+    }
+  }
+  return best && words.slice(best.at).join(' ').replace(/^[\s,.!?]+/, '')
+}
+
+/** What is wrong with these as wake words, or '' when they will do. */
+export function wakeProblem(text: string): string {
+  const t = tidy(text)
+  if (t.replace(/ /g, '').length < 4) return 'Too short. Use at least four letters, or two words.'
+  if (t.length > 40 || t.split(' ').length > 5) return 'Too long. Five words at most.'
+  const taken = (['card', 'inbox', 'tasks', 'call', 'reply', 'dictate', 'confirm', 'offer', 'answer', 'people', 'dash'] as Route[]).some(r => command(t, r))
+  if (taken || /^(hey|okay|yeah|this|that|what|when|with|have|just|like|know|well|they|then|there|here)$/.test(t)) return 'That is said too often, or is already a command. Pick something you would not say by accident.'
+  return ''
+}
+
+function paintWake(): void {
+  put(wakeText, wakeName())
+  put(voiceHelp, `Say "${wakeName()}", then what you want: "texts", "tomorrow", "call Sam", "take me to…", or any question. When a screen is up, just say its button: "reply", "ignore", "next", "send it", "cancel", "back", "close". The crown keeps working.`)
+}
+function put(s: { get(): string; set(v: string): void }, v: string): void { if (s.get() !== v) s.set(v) }
+paintWake()
+
+/** Saves what is in the box. Empty, or the usual words, goes back to "Hey Claude". Returns what went wrong, or ''. */
+export async function saveWake(text = wakeText.get()): Promise<string> {
+  const words = text.replace(/\s+/g, ' ').trim()
+  const usual = !words || tidy(words) === tidy(DEFAULT_WAKE)
+  if (!usual) {
+    const problem = wakeProblem(words)
+    if (problem) return problem
+  }
+  custom = usual ? '' : words
+  paintWake()
+  if (on && close) voiceStatus.set(`Voice control: listening. Say "${wakeName()}".`)
+  await storage.set('wake', custom)
+  return ''
+}
+
+/** What follows the wake words, '' when nothing does, or undefined when they were not said. */
 export function afterWake(text: string): string | undefined {
+  if (custom) return afterCustom(text)
   const t = tidy(text)
   const m = WAKE.exec(t)
   if (!m) return undefined
@@ -117,7 +193,7 @@ function hear(s: Speech, then: (text: string) => void): void {
   chain = chain.then(async () => {
     if (mine < queued - 1 || !on || micBusy()) return
     try {
-      then(await wordsIn(s.sound()))
+      then(await wordsIn(s.sound(), wakeName()))
       fails = 0
     } catch (error) {
       blocked = String((error as Error)?.message ?? error)
@@ -144,7 +220,7 @@ export function heard(text: string, s: { at: number }, here: Route = screen()): 
     if (act) obey(act)
     return
   }
-  voiceStatus.set(`Voice control: listening. Last heard "Hey Claude${rest ? ` ${rest}` : ''}".`)
+  voiceStatus.set(`Voice control: listening. Last heard "${wakeName()}${rest ? ` ${rest}` : ''}".`)
   if (!rest) { obey(() => spoken.listen()); return }
   // A button only counts if it was already up when the words began: "send it" is never taken early.
   const act = command(rest, s.at < screenSince() ? 'home' : here)
@@ -182,7 +258,7 @@ async function open(): Promise<void> {
     })
     if (!on || micBusy()) { await shutter(); close = undefined; return }
     close = shutter
-    voiceStatus.set('Voice control: listening. Say "Hey Claude".')
+    voiceStatus.set(`Voice control: listening. Say "${wakeName()}".`)
   } catch (error) {
     waitUntil = Date.now() + pace.retryMs * Math.min(10, ++fails)
     voiceStatus.set(`Voice control: ${String((error as Error)?.message ?? error)}`)
@@ -226,6 +302,8 @@ export async function setVoice(next: boolean): Promise<void> {
 }
 
 export async function loadVoice(): Promise<void> {
+  const saved = await storage.get('wake')
+  if (typeof saved === 'string' && saved && !wakeProblem(saved)) { custom = saved; paintWake() }
   if ((await storage.get('voice')) === true) await setVoice(true)
 }
 

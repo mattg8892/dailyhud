@@ -1,9 +1,9 @@
-import { Button, clipboard, Column, Dimension, Row, Scroll, Slider, Space, Text, Toast, UIScene, type UI } from 'rapp'
+import { Button, clipboard, Column, Dimension, Row, Scroll, Slider, Space, Text, TextField, Toast, UIScene, type UI } from 'rapp'
 import { setKey } from './link'
 import { keysSeen } from './crown'
 import { dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
 import { updateWeather } from './weather'
-import { toggleVoice, voiceLabel, voiceStatus } from './voice'
+import { saveWake, toggleVoice, voiceHelp, voiceLabel, voiceStatus, wakeName, wakeText } from './voice'
 import { mapLabel, toggleMap, tripStatus } from './trip'
 
 const FULL = Dimension.percent(1.0)
@@ -34,6 +34,11 @@ async function pasteKey(): Promise<void> {
   } catch (error) {
     Toast.show(String((error as Error)?.message ?? error))
   }
+}
+
+async function keepWake(): Promise<void> {
+  const problem = await saveWake()
+  Toast.show(problem || `Saved. Say "${wakeName()}".`)
 }
 
 /** Setup and status. The replying itself happens on the glasses. */
@@ -70,7 +75,18 @@ export class PhoneScene extends UIScene {
           .onClick(() => toggleVoice()),
         Space(4),
         Text({ str: voiceStatus }).style({ width: FULL, fontSize: 13, textColor: 0x02c28d }),
-        Text({ str: 'Say "Hey Claude", then what you want: "texts", "tomorrow", "call Sam", "take me to…", or any question. When a screen is up, just say its button: "reply", "ignore", "next", "send it", "cancel", "back", "close". The crown keeps working.\n\nIt keeps the glasses\' mic open, so their battery will run down faster. What it hears is turned into words on your phone and dropped. Only what follows "Hey Claude", or an answer to Claude, is sent to Claude.' })
+        Space(10),
+        Text({ str: 'Wake words' }).style({ width: FULL, fontSize: 15 }),
+        Space(6),
+        TextField({ bind: wakeText }).style({ width: FULL, height: 48, fontSize: 17 }),
+        Space(8),
+        Action('Save wake words', 'secondary', () => { void keepWake() }),
+        Space(4),
+        Text({ str: 'Type anything you like, such as "Hey Jarvis". Two real words work best: your phone has to be able to spell them. Clear the box and save to go back to "Hey Claude".' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
+        Space(10),
+        Text({ str: voiceHelp }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
+        Space(6),
+        Text({ str: 'It keeps the glasses\' mic open, so their battery will run down faster. What it hears is turned into words on your phone and dropped. Only what follows the wake words, or an answer to Claude, is sent to Claude.' })
           .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'Dashboard style' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),

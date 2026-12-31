@@ -8,7 +8,7 @@ export const phone = {
   trip: undefined as undefined | Record<string, unknown>, places: [] as unknown[], route: undefined as unknown, routeFail: '', roads: [] as number[][],
   alerts: [] as Array<{ id: string; app: string; text: string }>,
   people: [{ id: '7', name: 'Sam' }], call: { ringing: false, who: '', since: 0, canAnswer: true, canDecline: true },
-  local: [] as boolean[], hearFail: '',
+  local: [] as boolean[], expect: '', hearFail: '',
   log: [] as Array<Record<string, unknown>>,
 }
 let trips = 0
@@ -40,7 +40,7 @@ function handle(q: Record<string, any>): Record<string, unknown> {
     case 'audio': phone.audio++; return { ok: true }
     case 'heard': return phone.hearFail ? { ok: true, state: 'error', answer: '', detail: phone.hearFail } : { ok: true, state: 'done', answer: phone.heard, detail: '' }
     case 'askState': return { ok: true, ...phone.ask }
-    case 'transcribe': phone.local.push(!!q.local); return { ok: true }
+    case 'transcribe': phone.local.push(!!q.local); phone.expect = q.expect; return { ok: true }
     case 'ask': case 'text': case 'dial': case 'call': case 'ping': return { ok: true }
     default: return { ok: false, error: 'Unknown request' }
   }

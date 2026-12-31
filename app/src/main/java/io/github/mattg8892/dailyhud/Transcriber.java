@@ -82,8 +82,9 @@ final class Transcriber {
     }
 
     /** Starts transcribing the recording. The result is read with snapshot(). */
-    static synchronized String start(Context context, String recording, int expectedParts, boolean local) {
+    static synchronized String start(Context context, String recording, int expectedParts, boolean local, String expect) {
         jobLocal = local;
+        jobExpect = expect.length() > 60 ? "" : expect.trim();
         if (!recording.equals(id)) return "The phone app does not have that recording.";
         if (parts.size() < expectedParts) return "Only " + parts.size() + " of " + expectedParts + " pieces arrived.";
         final Context app = context.getApplicationContext();
@@ -119,6 +120,12 @@ final class Transcriber {
     // Voice control listens all the time, so what it hears is only ever turned into words on this phone:
     // no other recognizer is tried, nothing goes to Claude for tidying, and no record is kept.
     private static boolean jobLocal;
+    private static String jobExpect = "";                      // the wake words, so the recognizer leans towards them
+    private static synchronized ArrayList<String> expected() {
+        ArrayList<String> all = new ArrayList<>(EXPECTED);
+        if (!jobExpect.isEmpty()) { all.remove("Hey Claude"); all.add(0, jobExpect); }
+        return all;
+    }
     private static final int LOCAL_WAYS = 2;
     private static final ArrayList<String> EXPECTED = new ArrayList<>(java.util.Arrays.asList("Hey Claude", "Claude", "texts", "tasks", "today", "tomorrow", "people",
             "reply", "ignore", "send it", "confirm", "cancel", "next", "go back", "close", "read on", "dashboard"));
@@ -416,7 +423,7 @@ final class Transcriber {
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE);
-        if (local() && Build.VERSION.SDK_INT >= 33) intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, EXPECTED);
+        if (local() && Build.VERSION.SDK_INT >= 33) intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, expected());
         // Keep going through pauses until the recording itself ends.
         if (segmented) intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE);
         try {

@@ -13,7 +13,7 @@ export const CANNED = [
   'Thanks',
 ]
 
-export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'today' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'notes'
+export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'today' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'notes' | 'card'
 // The app opens small: 'home' is the clock in the corner. A press opens 'dash', the dashboard,
 // and its buttons lead to the cards: texts, today's tasks, the calendar.
 export const nav = navigationController({ initialRoute: 'home' })
@@ -86,7 +86,7 @@ export const confirmText = state('')
 export const GREEN = 0x44ff66
 export const BLACK = 0x000000
 const COUNT: Record<Route, number> = {
-  home: 1, dash: 7, inbox: 5, reply: 3, dictate: 3, confirm: 2, today: 3, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, notes: 5,
+  home: 1, dash: 7, inbox: 5, reply: 3, dictate: 3, confirm: 2, today: 3, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, notes: 5, card: 1,
 }
 
 function ringSet(n: number): State<number>[] {
@@ -98,7 +98,7 @@ function ringSet(n: number): State<number>[] {
 /** Outline color of each button, by screen. Green on the highlighted one. */
 export const rings: Record<Route, State<number>[]> = {
   people: ringSet(4), offer: ringSet(3), notes: ringSet(5),
-  home: ringSet(1), dash: ringSet(7), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
+  card: ringSet(1), home: ringSet(1), dash: ringSet(7), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
   confirm: ringSet(2), today: ringSet(3), calendar: ringSet(1), call: ringSet(3), answer: ringSet(3),
 }
 /** True when the glasses' built-in focus drives the buttons instead of this app's highlight. */
@@ -132,7 +132,8 @@ export function moveHighlight(step: 1 | -1): void {
 }
 
 const ACTIONS: Record<Route, Array<() => void>> = {
-  home: [() => pressHome()],
+  home: [() => openDash()],
+  card: [() => answerCard()],
   dash: [() => openTexts(), () => openToday(), () => openCalendar(), () => openAsk(), () => openPeople(), () => openNotes(), () => collapse()],
   // Next is the main button, so a stray press never deletes anything.
   notes: [() => nextNote(), () => newNote(), () => { void togglePin() }, () => askDeleteNote(), () => back()],
@@ -174,7 +175,7 @@ let idle: ReturnType<typeof setTimeout> | undefined
 function awake(): void {
   if (idle) clearTimeout(idle)
   idle = undefined
-  if (route() === 'home') return
+  if (route() === 'home' || route() === 'card') return     // the card takes itself down
   idle = setTimeout(() => {
     // Never shrink mid-sentence, mid-send, or while the phone is ringing.
     if (listening || sending || thinking || transcribing || route() === 'call') awake()
@@ -818,6 +819,7 @@ function watchCall(): void {
     toldCall = id
     return
   }
+  if (here === 'card') dropCard()                 // the text is still there under the bell
   put(callWho, info.call.who)
   nav.push('call')
   enter()
@@ -843,6 +845,7 @@ async function actOnCall(action: 'answer' | 'decline'): Promise<void> {
 
 /** Back to the clock in the corner. Texts that are still waiting keep the bell lit. */
 export function collapse(): void {
+  clearCard()
   void cancelDictation()
   askRun++
   thinking = false
@@ -905,8 +908,6 @@ function markAnswered(key: string): void {
   messages = messages.filter(x => x.key !== key)
 }
 
-let peekTimer: ReturnType<typeof setTimeout> | undefined
-let tempPeek = ''               // the new-text line, while it is up
 let notice = ''                 // a setup or connection problem to show in the corner
 let known: Set<string> | undefined   // texts already seen, so only new ones pop up
 
@@ -914,31 +915,64 @@ function showHome(): void {
   paintBell()
   put(cornerBattery, batteryText())
   paintCorner()
-  // Under the clock: a new text for a few seconds, else missed calls, else a problem to fix.
+  // Under the clock: missed calls, else a problem to fix.
   const n = info.missed.length
   const missedLine = n > 0 ? `Missed call: ${clip(info.missed[n - 1], 30)}${n > 1 ? ` (+${n - 1})` : ''}` : ''
-  // Otherwise the pinned note stays there, so it is in front of you without opening anything.
-  put(peek, tempPeek || missedLine || notice)   // a pinned note shows on the dashboard only, never here
+  put(peek, missedLine || notice)   // a pinned note shows on the dashboard only, never here
 }
 
 // ---- The new-text card ---------------------------------------------------------------
 //
-// A new text pops up under the top line. A short one stays long enough to read; a long one scrolls
-// like it does in Texts. A press while it is up opens the mic to answer it. Left alone for five
-// seconds after it has been read, it goes away and the lens is back to the time line.
+// A new text takes the whole lens, under the time line: the sender's name, the words in an outlined
+// box, and how to answer. The outline flashes for three seconds, then stays lit. A long text always
+// glides upward smoothly, at the reading speed set on the phone. A press opens the mic to answer.
+//
+// It is a screen of its own, not part of the collapsed screen: that one is rebuilt every time the
+// app shrinks back to it, and a moving text area there froze the app.
 
-const CARD_CHARS = 36            // about what fits on one line of the card
-const CARD_AFTER_MS = 5000       // how long it stays once it has been read
+const CARD_CHARS = 24            // about what the lens fits on one line of the box
+const CARD_SAFE_CHARS = 20       // and what fits even with wide letters
+const CARD_LINES = 2             // lines the box holds
+const CARD_LINE_PX = 42          // height of one of them
+const CARD_MIN_MS = 12000        // a card stays at least this long
+const CARD_AFTER_MS = 5000       // and this long after a long one has reached its end
+const FLASH_MS = 375             // the outline changes this often...
+const FLASHES = 8                // ...this many times, ending lit
 let card: Message | undefined    // the text on the card right now
+let cardTimer: ReturnType<typeof setTimeout> | undefined
 let cardMover: ReturnType<typeof setInterval> | undefined
+let flasher: ReturnType<typeof setInterval> | undefined
+export const cardWho = state('')
+/** The words, in one of two places: standing still in the middle of the box, or in the moving area. */
+export const cardShort = state('')
+export const cardLong = state('')
+export const cardFrame = state(1)
+export const cardScroller: ScrollController = scrollController()
 
+/** Stops everything the card has running. The screen itself is left as it is. */
 function clearCard(): void {
   card = undefined
-  tempPeek = ''
-  if (peekTimer) clearTimeout(peekTimer)
-  peekTimer = undefined
+  if (cardTimer) clearTimeout(cardTimer)
+  cardTimer = undefined
   if (cardMover) clearInterval(cardMover)
   cardMover = undefined
+  if (flasher) clearInterval(flasher)
+  flasher = undefined
+}
+
+/** Takes the card down: back to the collapsed screen. */
+function dropCard(): void {
+  clearCard()
+  if (route() !== 'card') return
+  nav.pop()
+  enter()
+  showHome()
+}
+
+/** The glasses' own Back gesture already left the card. */
+export function cardLeft(): void {
+  clearCard()
+  showHome()
 }
 
 /** For the phone screen: empty when all is well, else what went wrong putting news on the lens. */
@@ -952,45 +986,65 @@ function showCard(m: Message): void {
   card = m
   const t = new Date()
   put(cardStatus, `New-text card: last put up at ${t.getHours() % 12 || 12}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')} for ${clip(m.who, 24)}.`)
-  // The collapsed screen is the one screen that is rebuilt every time the app shrinks back to it,
-  // so the card is plain text there: a long message moves up a line at a time.
-  const lines = paginate(`${m.who}: ${m.text}`, CARD_CHARS)
-  const window = (from: number): string => lines.slice(from, from + 3).join('\n')
-  tempPeek = window(0)
-  const sec = scrollSec() > 0 ? scrollSec() : 3          // reading time per line
-  const done = (): void => {
-    peekTimer = setTimeout(() => { clearCard(); showHome() }, CARD_AFTER_MS)
+  const text = m.text.replace(/\s+/g, ' ').trim()
+  const still = paginate(text, CARD_SAFE_CHARS).length <= CARD_LINES
+  // A card already up is taken down first: text areas get their room when the screen is built, and
+  // one that was empty then would never show the words put in it now.
+  if (route() === 'card') nav.pop()
+  put(cardWho, m.who)
+  put(cardShort, still ? text : '')
+  put(cardLong, still ? '' : text)
+  put(cardFrame, 1)
+  nav.push('card')
+  enter()
+  nudge(() => cardScroller.scrollTo(0))
+
+  const up = (): boolean => card === m && route() === 'card'
+  let flashes = 0
+  flasher = setInterval(() => {
+    if (!up() || ++flashes >= FLASHES) {
+      if (flasher) clearInterval(flasher)
+      flasher = undefined
+      put(cardFrame, 1)
+      return
+    }
+    put(cardFrame, flashes % 2 ? 0 : 1)
+  }, FLASH_MS)
+
+  const began = Date.now()
+  const leaveIn = (ms: number): void => {
+    cardTimer = setTimeout(() => { if (up()) dropCard() }, ms)
   }
-  const up = (): boolean => card === m && route() === 'home'
-  if (lines.length <= 3) {
-    peekTimer = setTimeout(() => { if (up()) done() }, Math.max(3, lines.length * sec) * 1000)
-    return
-  }
-  // Three lines are up first, so it rests three lines' worth, then moves up at the reading speed.
-  let top = 0
-  peekTimer = setTimeout(() => {
+  if (still) { leaveIn(CARD_MIN_MS); return }
+
+  // The box starts out full of unread lines, so it rests that long before it starts to move.
+  const sec = scrollSec() > 0 ? scrollSec() : 3
+  const end = Math.max(0, paginate(text, CARD_CHARS).length - CARD_LINES) * CARD_LINE_PX
+  const step = CARD_LINE_PX * TICK_MS / (sec * 1000)
+  let moved = 0
+  cardTimer = setTimeout(() => {
     if (!up()) return
     cardMover = setInterval(() => {
       if (!up()) { if (cardMover) clearInterval(cardMover); cardMover = undefined; return }
-      top++
-      tempPeek = window(top)
-      showHome()
-      if (top + 3 >= lines.length) {
-        if (cardMover) clearInterval(cardMover)
-        cardMover = undefined
-        done()
+      if (moved < end) {
+        moved += step
+        nudge(() => cardScroller.scrollBy(step))
+        return
       }
-    }, sec * 1000)
-  }, 3 * sec * 1000)
+      if (cardMover) clearInterval(cardMover)
+      cardMover = undefined
+      nudge(() => cardScroller.scrollToEnd({ animated: true }))   // the line estimate may be a little short
+      leaveIn(Math.max(CARD_AFTER_MS, CARD_MIN_MS - (Date.now() - began)))
+    }, TICK_MS)
+  }, CARD_LINES * sec * 1000)
 }
 
-/** A press on the collapsed screen: answer the text on the card, or else open the dashboard. */
-function pressHome(): void {
+/** A press on the card: answer that text. */
+function answerCard(): void {
   const m = card
+  dropCard()
   const at = m ? messages.findIndex(x => x.key === m.key) : -1
   if (at < 0) { openDash(); return }
-  clearCard()
-  showHome()
   index = at
   openDictation()
 }
@@ -1002,8 +1056,8 @@ function announce(): void {
   const fresh = known ? messages.filter(m => !known!.has(stamp(m))) : []
   known = now
   // The text on the card was dealt with on the phone: take the card down.
-  if (card && !messages.some(m => m.key === card!.key)) clearCard()
-  if (fresh.length === 0 || route() !== 'home') return
+  if (card && !messages.some(m => m.key === card!.key)) dropCard()
+  if (fresh.length === 0 || (route() !== 'home' && route() !== 'card')) return
   showCard(fresh[0])
 }
 

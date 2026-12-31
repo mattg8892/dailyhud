@@ -12,7 +12,8 @@ export function navigationController(o: { initialRoute: string }) {
     pop: () => { if (stack.length < 2) throw new Error('nothing to go back to'); stack.pop() }, reset: (n: string) => { stack = [n] }, depth: () => stack.length,
   }
 }
-export const scrollController = () => ({ scrollTo() {}, scrollBy() {}, scrollToEnd() {} })
+export const scrolls: number[] = []
+export const scrollController = () => ({ scrollTo() {}, scrollBy(n: number) { scrolls.push(n) }, scrollToEnd() { scrolls.push(NaN) } })
 export const speechRecognition = { onResult() {}, onState() {}, onError() {}, start: async () => { throw new Error('not simulated') }, finish: async () => undefined, cancel: async () => undefined }
 export class TcpSocket {
   s = new net.Socket()

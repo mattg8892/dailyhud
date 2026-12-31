@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { toasts, mic } from './rapp-mock'
+import { scrolls, toasts, mic } from './rapp-mock'
 import { phone, server, changed, KEY } from './phone'
-import * as m from '../src/model'
+import * as model from '../src/model'
 import { setKey, waitChange } from '../src/link'
 
+const m = model as typeof model & { nav: { depth(): number } }
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 const at = () => m.nav.current().name
 const last = () => toasts[toasts.length - 1]
@@ -44,9 +45,27 @@ const tests: Array<[string, () => Promise<void>]> = [
   ['a new text pops up, a press answers it', async () => {
     m.collapse(); await m.refresh()
     phone.messages = [{ key: 'k1', who: 'Ann', app: 'Messages', text: 'Are you coming?', when: 5, gone: false }]; await m.refresh()
-    assert.match(m.peek.get(), /Ann: Are you coming/); assert.equal(m.bellCount.get(), '1')
+    assert.equal(at(), 'card'); assert.equal(m.cardWho.get(), 'Ann'); assert.equal(m.cardShort.get(), 'Are you coming?'); assert.equal(m.bellCount.get(), '1')
     m.press(); assert.equal(at(), 'dictate'); await speak('Yes, on my way'); m.press()
     await until('sent', () => at() === 'home'); const r = phone.log.filter(q => q.op === 'reply'); assert.equal(r.length, 1); assert.equal(r[0].text, 'Yes, on my way'); assert.equal(m.bellCount.get(), '')
+  }],
+  ['a short text flashes, stays 12 seconds, then leaves', async () => {
+    phone.messages = [{ key: 'k2', who: 'Ann', app: 'Messages', text: 'Call me', when: 6, gone: false }]; await m.refresh(); const t = Date.now()
+    await until('outline off', () => m.cardFrame.get() === 0, 600); await wait(3200); assert.equal(m.cardFrame.get(), 1); assert.equal(at(), 'card')
+    await m.refresh(); await until('gone', () => at() === 'home', 14000); assert.ok(Date.now() - t > 11500); await m.refresh(); assert.equal(at(), 'home', 'must not pop up twice')
+  }],
+  ['a long text glides in small steps to its end, then leaves', async () => {
+    m.setScroll(1, false); scrolls.length = 0; const text = 'This one is long enough that it cannot fit in the box, so it has to glide upward the whole way until the last word can be read.'
+    phone.messages = [{ key: 'k3', who: 'Bob', app: 'Messages', text, when: 7, gone: false }]; await m.refresh(); assert.equal(m.cardLong.get(), text); assert.equal(m.cardShort.get(), '')
+    await until('the end', () => scrolls.some(Number.isNaN)); const s = scrolls.filter(n => !Number.isNaN(n)); assert.ok(s.length > 10 && new Set(s).size === 1, 'even steps')
+    await until('gone', () => at() === 'home', 14000); m.setScroll(8, false)
+  }],
+  ['a newer text replaces the card; one read on the phone takes it down; a call goes over it', async () => {
+    const msg = (key: string, who: string, when: number) => ({ key, who, app: 'Messages', text: 'hey', when, gone: false })
+    phone.messages = [msg('k4', 'Cat', 8)]; await m.refresh(); phone.messages = [msg('k5', 'Dan', 9), msg('k4', 'Cat', 8)]; await m.refresh(); assert.equal(m.cardWho.get(), 'Dan'); assert.equal(m.nav.depth(), 2)
+    phone.messages = [msg('k4', 'Cat', 8)]; await m.refresh(); assert.equal(at(), 'home')
+    phone.messages = [msg('k6', 'Eve', 10)]; await m.refresh(); assert.equal(at(), 'card'); phone.call = { ...phone.call, ringing: true, who: 'Mom', since: 3 }; await m.refresh(); assert.equal(at(), 'call')
+    phone.call.ringing = false; await m.refresh(); assert.equal(at(), 'home'); phone.messages = []; await m.refresh()
   }],
   ['Claude: add a task needs Confirm', async () => {
     m.press(); m.press(); assert.equal(at(), 'dictate'); phone.ask = { state: 'done', answer: 'Add to your list: Bread', draft: { kind: 'add', id: '', name: 'Bread', text: 'Bread' } }

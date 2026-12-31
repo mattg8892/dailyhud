@@ -1,6 +1,6 @@
 import { Column, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
-  BLACK, GREEN, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, callWho, cancelDictation, confirmText, confirmTitle,
+  BLACK, GREEN, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, callWho, cancelDictation, cardFrame, cardLeft, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
   confirmYes, cornerLine, dashText, orbOn, orbScale, ring1, ring2, ring3, textOn, tileCal, tileNotes, tilePeople, tileTexts, tileToday, dictStatus, dictText, enter, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, noteText, noteTitle, peek, peopleText, peopleTitle, pinLabel, press, replyText, replyTitle, rings, run, todayText, todayTitle, useLabel, type Route,
 } from './model'
@@ -102,15 +102,41 @@ function TopLine(): UI {
 }
 
 // Collapsed. Almost all of the lens stays dark: one centered line at the top with the time, date,
-// temperature and battery, then a bell with a count when texts are waiting, then a new text shown
-// for a few seconds. There are no buttons here; a press opens the dashboard.
+// temperature and battery, then a bell with a count when texts are waiting. There are no buttons
+// here; a press opens the dashboard.
 function Home(): UI {
   return Column({ align: 'center' }, [
     TopLine(),
     Space(8),
     // A fixed box: it starts out empty, and an empty line with no size of its own has no room to
-    // show a text that arrives later.
+    // show a line that arrives later.
     Text({ str: peek, maxLines: 3, align: 'center' }).style({ width: FULL, height: 100, fontSize: 24, textColor: GREEN }),
+  ]).style(SCREEN)
+}
+
+// A new text: who it is from, the words in an outlined box, and what a press does. The time line on
+// top stays exactly where it is. Only the outline flashes, so the words can be read from the start.
+// The box has two faces, and only one ever holds words: a short text stands still in the middle, a
+// long one is in an area the app moves.
+function Card(): UI {
+  return Column({ align: 'center' }, [
+    TopLine(),
+    Space(2),
+    Text({ str: cardWho, maxLines: 1, align: 'center' }).style({ width: FULL, height: 40, fontSize: 32, textColor: GREEN }),
+    Space(2),
+    Stack({}, [
+      Stack({}, [
+        Stack({}, []).style({ width: FULL, height: FULL, background: BLACK, borderRadius: 11 }),
+      ]).style({ width: FULL, height: FULL, padding: 3, background: GREEN, borderRadius: 14, opacity: cardFrame }),
+      Stack({}, [
+        Text({ str: cardShort, maxLines: 2, align: 'center', gravity: 'center' }).style({ width: 456, height: 84, fontSize: 32, textColor: GREEN }),
+        Scroll({ axis: 'vertical', controller: cardScroller }, [
+          Text({ str: cardLong, align: 'center' }).style({ width: 456, fontSize: 32, textColor: GREEN }),
+        ]).style({ width: 456, height: 84, focusable: false }),
+      ]).style({ width: 480, height: 98, padding: { left: 12, top: 7, right: 12, bottom: 7 } }),
+    ]).style({ width: 480, height: 98 }),
+    Space(4),
+    Text({ str: 'Press the crown to reply', maxLines: 1, align: 'center' }).style({ width: FULL, height: 24, fontSize: 18, textColor: DIM }),
   ]).style(SCREEN)
 }
 
@@ -349,6 +375,7 @@ export class GlassesScene extends UIScene {
     enter()
     return Navigation({ controller: nav }, {
       home: Home,
+      card: Card,
       dash: Dash,
       inbox: Inbox,
       today: Today,
@@ -366,6 +393,7 @@ export class GlassesScene extends UIScene {
       const change = event.data as { operation?: string; reason?: string; from?: { name?: string } }
       if (change?.reason !== 'back') return
       if (change.from?.name === 'dictate') void cancelDictation()
+      if (change.from?.name === 'card') cardLeft()
       enter()
     }).style({ width: FULL, height: FULL })
   }

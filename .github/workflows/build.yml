@@ -23,7 +23,11 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - name: Test and build (unsigned)
+        env:
+          LIVE_MAP: '1'
         run: gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace
+      - name: What the live map test saw
+        run: grep -h "live map" app/build/test-results/testReleaseUnitTest/*.xml || true
       # The newest unsigned build, so it can be fetched with plain git. It cannot be installed as it is.
       - name: Publish to the builds branch
         run: |

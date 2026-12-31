@@ -82,7 +82,7 @@ export interface Person {
  * contact, a reply to a waiting text, a phone call, or checking off a task.
  */
 export interface Draft {
-  kind?: 'text' | 'reply' | 'call' | 'done' | 'add' | 'change' | 'event'
+  kind?: 'text' | 'reply' | 'call' | 'done' | 'add' | 'change' | 'event' | 'go' | 'stop'
   id: string
   name: string
   text: string
@@ -123,6 +123,11 @@ export interface Nav {
   road?: string
 }
 
+/** Where DailyHUD's own directions are going. */
+export interface Trip { id: number; name: string; lat: number; lon: number }
+
+export interface Place { name: string; address: string; lat: number; lon: number; meters: number }
+
 export interface Hub {
   access: boolean
   messages: Message[]
@@ -136,6 +141,7 @@ export interface Hub {
   /** Notifications from other apps picked on the phone, oldest first. */
   alerts?: Alert[]
   nav?: Nav
+  trip?: Trip
   /** False when the phone app is an older version that only knows about texts. */
   full: boolean
 }
@@ -246,6 +252,7 @@ export async function hub(): Promise<Hub> {
     people: reply.people ?? NOTHING.people,
     alerts: reply.alerts ?? [],
     nav: reply.nav,
+    trip: reply.trip,
     full: true,
   }
 }
@@ -273,6 +280,37 @@ export async function eventAdd(draft: Draft): Promise<void> {
     op: 'eventAdd', title: draft.name, start: draft.start ?? '', minutes: draft.minutes ?? 60, both: draft.both === true, urgent: draft.urgent === true,
   }, 14000)
   if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not add it')
+}
+
+/** Places that match the words, nearest first. */
+export async function navFind(q: string, at: { lat: number; lon: number }): Promise<{ found: Place[]; miles: boolean }> {
+  const reply = await call({ op: 'navFind', q, lat: at.lat, lon: at.lon }, 35000) as Reply & { places?: Place[]; miles?: boolean }
+  if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not look that up'))
+  return { found: reply.places ?? [], miles: reply.miles !== false }
+}
+
+export async function navStart(place: Place): Promise<void> {
+  const reply = await call({ op: 'navStart', name: place.name, lat: place.lat, lon: place.lon })
+  if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not start'))
+}
+
+export async function navStop(): Promise<void> {
+  const reply = await call({ op: 'navStop' })
+  if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not end it on the phone'))
+}
+
+/** The way from here to the trip's end, as one packed line and its turns. */
+export async function navRoute(id: number, at: { lat: number; lon: number }, heading: number): Promise<{ line: string; turns: Array<{ at: number; arrow: string; road: string }>; miles: boolean }> {
+  const reply = await call({ op: 'navRoute', id, lat: at.lat, lon: at.lon, heading }, 20000) as Reply & { route?: { line: string; turns: Array<{ at: number; arrow: string; road: string }> }; miles?: boolean }
+  if (!reply.ok || !reply.route) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not find the way'))
+  return { ...reply.route, miles: reply.miles !== false }
+}
+
+/** Streets around a spot: [size, x, y, x, y, …] in meters east and north of it. */
+export async function navRoads(at: { lat: number; lon: number }, reach: number, wide: boolean, fine: number): Promise<number[][]> {
+  const reply = await call({ op: 'navRoads', lat: at.lat, lon: at.lon, reach: Math.round(reach), wide, fine }, 25000) as Reply & { roads?: number[][] }
+  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'No map')
+  return reply.roads ?? []
 }
 
 export async function callAction(action: 'answer' | 'decline'): Promise<void> {

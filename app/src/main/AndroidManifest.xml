@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- The on-phone link to the glasses app (Android requires it even for connections that stay on
-         the phone), Anthropic when the user has added a key, and GitHub to look for a new version. -->
+         the phone), Anthropic and TomTom when the user has added a key, OpenFreeMap for the mini map, and GitHub to look for a new version. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Optional, asked for in the app: upcoming events for Next. -->

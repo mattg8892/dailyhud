@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
-import { scrolls, store, toasts, mic } from './rapp-mock'
+import fs from 'node:fs'
+import { gps, scrolls, store, toasts, mic } from './rapp-mock'
 import { phone, server, changed, KEY } from './phone'
 import * as model from '../src/model'
 import { setKey, waitChange } from '../src/link'
+import * as trip from '../src/trip'
+import { drawSheet } from '../src/map'
 
 const m = model as typeof model & { nav: { depth(): number } }
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
@@ -12,6 +15,54 @@ async function until(what: string, ok: () => boolean, ms = 12000) { const t = Da
 /** Turns the crown to button i from the first one, then presses. */
 function go(i: number, from = 0) { for (let n = from; n < i; n++) m.moveHighlight(1); m.press() }
 async function speak(words: string) { phone.heard = words; await until('mic open', () => mic.open > 0); await until('words shown', () => ['Send', 'Add', 'Confirm'].includes(m.useLabel.get()) || at() === 'offer'); await wait(750) }
+
+// ---- A pretend drive: north half a mile, right for half a mile, a curve, then left to the end -----------
+const M = 111320, LAT = 42, LON = -88
+const spot = (x: number, y: number) => ({ lat: LAT + y / M, lon: LON + x / (M * Math.cos(LAT * Math.PI / 180)) })
+const xy = (p: { lat: number; lon: number }) => [(p.lon - LON) * M * Math.cos(LAT * Math.PI / 180), (p.lat - LAT) * M]
+const road: number[][] = [[0, 0], [0, 800], [800, 800]]
+for (let a = 5; a <= 90; a += 5) road.push([800 + 200 * Math.sin(a * Math.PI / 180), 800 - 200 + 200 * Math.cos(a * Math.PI / 180)])
+road.push([1000, 0], [1600, 0])
+function pack(points: number[][]) {
+  let out = '', a = 0, b = 0
+  const put = (v: number) => { let n = v < 0 ? ~(v << 1) : v << 1; while (n >= 32) { out += String.fromCharCode((32 | (n & 31)) + 63); n >>= 5 } out += String.fromCharCode(n + 63) }
+  for (const q of points) { const s = spot(q[0], q[1]); const x = Math.round(s.lat * 1e5), y = Math.round(s.lon * 1e5); put(x - a); put(y - b); a = x; b = y }
+  return out
+}
+/** Points one second apart along the road at this speed, with the heading there. */
+function drive(points: number[][], v: number) {
+  const out: Array<{ x: number; y: number; h: number }> = []; let over = 0
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [ax, ay] = points[i], [bx, by] = points[i + 1]; const len = Math.hypot(bx - ax, by - ay); let d = over
+    for (; d < len; d += v) out.push({ x: ax + (bx - ax) * d / len, y: ay + (by - ay) * d / len, h: (Math.atan2(bx - ax, by - ay) * 180 / Math.PI + 360) % 360 })
+    over = d - len
+  }
+  return out
+}
+const at1 = (p: { x: number; y: number; h: number }, v: number, wobble = 0) => { const s = spot(p.x + wobble, p.y - wobble); return { latitude: s.lat, longitude: s.lon, speedMetersPerSecond: v, headingDegrees: p.h, accuracyMeters: 6, timestampMs: Date.now() } }
+/** Where a point on the ground is on the lens, seen from the marker: right and down, in dots. */
+function onLens(p: number[]) {
+  const i = trip.sheetOn[0].get() === 1 ? 0 : 1; const at = trip.sheetAt(i)!; const c = xy(at.at); const k = at.scale * trip.ZOOM
+  const x = (p[0] - c[0]) / k + trip.slideX[i].get(), y = -(p[1] - c[1]) / k + trip.slideY[i].get(); const r = trip.mapTurn.get() * Math.PI / 180
+  return [(x * Math.cos(r) - y * Math.sin(r)) * trip.ZOOM, (x * Math.sin(r) + y * Math.cos(r)) * trip.ZOOM]
+}
+const color = (c: number) => '#' + (c & 0xffffff).toString(16).padStart(6, '0')
+/** The lens as it would look, as an SVG to turn into a picture. */
+function picture(file: string) {
+  const i = trip.sheetOn[0].get() === 1 ? 0 : 1; let ink = ''
+  drawSheet({ drawPath: (p: any, d: any) => { ink += `<path d="${d}" fill="none" stroke="${color(p.color)}" stroke-width="${p.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>` } } as any, { x: -105, y: -105, width: 210, height: 210 }, i)
+  
+  const put = (name: string, x: number, y: number, w: number, h: number) => { const t = fs.readFileSync(`res/${name}`, 'utf8'); const head = /<svg[^>]*>/.exec(t)![0].replace(/ (width|height)="[^"]*"/g, ''); return t.replace(/<svg[^>]*>/, head.replace('<svg', `<svg x="${x}" y="${y}" width="${w}" height="${h}"`)) }
+
+  const W = trip.WINDOW, K = trip.MARKER; const words = m.navRoad.get()
+  fs.mkdirSync('build/sim', { recursive: true })
+  fs.writeFileSync(`build/sim/${file}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="440" viewBox="0 0 540 220"><rect width="540" height="220" fill="#000"/>
+<g opacity="${trip.mapOn.get()}"><g transform="translate(${K.x},${K.y}) scale(${trip.ZOOM}) rotate(${trip.mapTurn.get()}) translate(${trip.slideX[i].get()},${trip.slideY[i].get()})">${ink}</g>
+<path fill="#000" d="M0,0H${W.x}V220H0Z M${W.x + W.w},0H540V220H${W.x + W.w}Z M${W.x},0H${W.x + W.w}V${W.y}H${W.x}Z M${W.x},${W.y + W.h}H${W.x + W.w}V220H${W.x}Z"/>${put('map-frame.svg', W.x, W.y, W.w, W.h)}${put('map-me.svg', K.x - 11, K.y - 11, 22, 22)}</g>
+${m.navArrowOn.get() ? put(m.navArrow.get().slice(1), 16, 6, 48, 48) : ''}<g fill="#44ff66" font-family="sans-serif"><text x="72" y="41" font-size="30">${m.navDistance.get()}</text><text x="16" y="76" font-size="18" fill="#2ea646">${words}</text><text x="270" y="30" font-size="22" text-anchor="middle">${m.homeLine.get()}</text></g></svg>`)
+}
+const lattice = () => { const out: number[][] = []; for (let x = -1200; x <= 1200; x += 200) { const rank = x === 0 ? 1 : x % 600 === 0 ? 2 : 3; out.push([rank, x, -1300, x, 1300], [rank, -1300, x, 1300, x]) } return out }
+
 const tests: Array<[string, () => Promise<void>]> = [
   ['no link key yet, then linked', async () => {
     for (let i = 0; i < 3; i++) await m.refresh()
@@ -109,6 +160,66 @@ const tests: Array<[string, () => Promise<void>]> = [
     phone.messages = [{ key: 'k30', who: 'Ann', app: 'Messages', text: 'Hi', when: 50, gone: false }]; await m.refresh(); assert.equal(at(), 'card'); phone.nav.distance = '300 ft'; phone.messages = []; await m.refresh(); assert.equal(at(), 'home'); assert.equal(m.navDistance.get(), '300 ft')
     phone.up = false; await m.refresh(); await m.refresh(); await m.refresh(); assert.equal(m.navDistance.get(), '', 'no old directions when the phone is lost'); assert.match(m.peek.get(), /not reachable/); phone.up = true; await m.refresh(); assert.equal(m.navDistance.get(), '300 ft')
     phone.nav = undefined; await m.refresh(); assert.equal(m.navRoad.get(), ''); assert.equal(m.navArrowOn.get(), 0)
+  }],
+  ['directions: asked by voice, pick the place, confirm', async () => {
+    m.collapse(); m.press(); m.press(); gps.at = at1({ x: 0, y: 0, h: 0 }, 0)
+    const end = spot(1600, 0); phone.places = [{ name: 'Menards', address: '1 Main St', ...spot(9, 9), meters: 900 }, { name: 'Menards North', address: '2 Main St', ...end, meters: 5000 }]
+    phone.ask = { state: 'done', answer: 'Directions to Menards', draft: { kind: 'go', id: '', name: 'Menards', text: 'Menards' } }
+    await speak('take me to Menards'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmTitle.get(), 'Go to Menards?'); assert.equal(m.confirmText.get(), '1 Main St\n0.6 mi away  (1 of 2)'); assert.equal(m.offerAgain.get(), 'Next')
+    go(1); assert.equal(at(), 'offer'); assert.equal(m.confirmTitle.get(), 'Go to Menards North?'); assert.ok(!phone.trip, 'nothing starts before Confirm')
+    phone.route = { line: pack(road), turns: [{ at: 1, arrow: 'right', road: 'Oak St' }, { at: road.length - 2, arrow: 'left', road: 'Pine Rd' }, { at: road.length - 1, arrow: 'end', road: '' }] }; phone.roads = lattice()
+    phone.nav = { distance: '9 mi', turn: 'Google', arrive: '', arrow: 'left', road: 'Google Rd' }
+    await wait(750); m.press(); await until('home', () => at() === 'home'); await until('route', () => m.navDistance.get() === '0.5 mi'); assert.equal(m.navRoad.get(), 'Oak St'); assert.equal(m.navArrow.get(), '@nav-right.svg')
+    assert.match(m.homeLine.get(), /^\d+:\d\d [AP]M$/, 'only the clock on top'); assert.equal(m.peek.get(), ''); assert.equal(gps.on, 1); phone.nav = undefined
+  }],
+  ['directions: a whole drive, the map glides and the car stays on the line', async () => {
+    trip.timing.swapMs = 60; trip.timing.least = 40; const v = 14; const path = drive(road, v); let sheets = 0, front = -1, jump = 0, was: number[] | undefined; let turnWas = trip.mapTurn.get(), most = 0; const seen: string[] = []; const last = path.length - 8
+    for (let n = 0; n < last; n++) {
+      gps.push(at1(path[n], v, n % 2 ? 2 : -2)); await wait(45)
+      if (!trip.mapOn.get()) continue
+      const f = trip.sheetOn[0].get() === 1 ? 0 : 1; if (f !== front) { sheets++; front = f }
+      // The marker sits on the route, a little ahead of the last fix, and the way ahead is up.
+      const truth = path[Math.min(path.length - 1, n + 1)]; const [ex, ey] = onLens([truth.x, truth.y]); assert.ok(Math.hypot(ex, ey) < 9, `second ${n}: ${ex.toFixed(1)}, ${ey.toFixed(1)} off the marker`)
+      const ahead = path[n + 4]; if (ahead.h === path[n].h && truth.h === path[Math.max(0, n - 2)].h) { const [ax, ay] = onLens([ahead.x, ahead.y]); assert.ok(ay < -8 && Math.abs(ax) < 9, `second ${n}: ahead is at ${ax.toFixed(1)}, ${ay.toFixed(1)}`) }
+      most = Math.max(most, Math.abs(trip.mapTurn.get() - turnWas)); turnWas = trip.mapTurn.get()
+      // Smooth: where the car was a second ago slides down by about the same amount every second.
+      if (was && truth.h === 0 && n > 5) { const moved = onLens(was)[1]; jump = Math.max(jump, Math.abs(moved - v / 2.4)) } was = xy(trip.aimAt()!)
+      // The window never runs off the sheet.
+      const s = trip.sheetAt(f)!; assert.ok(Math.hypot(trip.slideX[f].get(), trip.slideY[f].get()) < 105 - 40, `second ${n}: the sheet ran out`); assert.equal(s.scale, 2.4)
+      const t = `${m.navArrow.get()} ${m.navRoad.get()}`; if (seen[seen.length - 1] !== t) seen.push(t)
+      if (n === 20) picture('drive-1'); if (n === 52) picture('drive-2'); if (n === 118) picture('drive-3')
+    }
+    assert.deepEqual(seen, ['@nav-right.svg Oak St', '@nav-left.svg Pine Rd', '@nav-end.svg Menards North'])
+    assert.ok(jump < 3, `uneven by ${jump.toFixed(1)} dots`); assert.ok(most <= 91, `turned ${most} at once`); assert.ok(sheets >= 3 && sheets < 20, `${sheets} sheets`)
+    console.log(`        ${path.length} seconds, ${sheets} sheets, uneven by at most ${jump.toFixed(1)} dots, turned at most ${most.toFixed(0)}° in a second`)
+  }],
+  ['directions: the plain map can stand in', async () => {
+    const n = trip.plainPrint.get().n; await trip.toggleMap(); assert.equal(trip.plainOn.get(), 1); assert.deepEqual(trip.sheetOn.map(s => s.get()), [0, 0]); gps.push({ ...gps.at! }); assert.ok(trip.plainPrint.get().n > n + 1)
+    await trip.toggleMap(); assert.equal(trip.plainOn.get(), 0); assert.equal(trip.sheetOn[0].get() + trip.sheetOn[1].get(), 1)
+  }],
+  ['directions: a text goes over the map and it comes back', async () => {
+    phone.messages = [{ key: 'k40', who: 'Ann', app: 'Messages', text: 'Hi', when: 60, gone: false }]; await m.refresh(); assert.equal(at(), 'card'); phone.messages = []; await m.refresh(); assert.equal(at(), 'home'); assert.equal(m.navRoad.get(), 'Menards North'); assert.equal(trip.mapOn.get(), 1)
+  }],
+  ['directions: go on by themselves when the phone app is slow', async () => {
+    phone.up = false; for (let i = 0; i < 4; i++) await m.refresh(); assert.equal(m.navRoad.get(), 'Menards North'); assert.equal(m.peek.get(), ''); phone.up = true; await m.refresh(); assert.equal(m.navRoad.get(), 'Menards North')
+  }],
+  ['directions: arriving ends the trip and the top line comes back', async () => {
+    trip.timing.again = 100; gps.push(at1({ x: 1590, y: 0, h: 90 }, 3)); assert.equal(m.navArrow.get(), '@nav-end.svg'); assert.equal(m.navRoad.get(), 'Menards North'); await until('over', () => !phone.trip && m.navRoad.get() === ''); await m.refresh(); assert.equal(trip.mapOn.get(), 0); assert.equal(m.homeLine.get(), m.cornerLine.get()); assert.equal(gps.on, 0, 'location is off again')
+  }],
+  ['directions: a missed turn finds a new way, once', async () => {
+    trip.timing.every = 300; phone.log.length = 0; gps.at = at1({ x: 0, y: 700, h: 0 }, 14); phone.trip = { id: 90, name: 'Work', ...spot(1600, 0) }; await m.refresh(); gps.push(gps.at); await until('route', () => m.navRoad.get() === 'Oak St')
+    const again = () => phone.log.filter(q => q.op === 'navRoute').length; assert.equal(again(), 1); await wait(320)
+    const old = phone.route; phone.route = { line: pack([[0, 900], [0, 1500], [1600, 1500], [1600, 0]]), turns: [{ at: 1, arrow: 'right', road: 'North Ave' }, { at: 3, arrow: 'end', road: '' }] }
+    for (let y = 714; y < 980; y += 14) { gps.push(at1({ x: 0, y, h: 0 }, 14)); await wait(40) }
+    assert.equal(again(), 2); assert.equal(m.navRoad.get(), 'North Ave'); assert.equal(m.navDistance.get(), '0.3 mi'); phone.route = old
+  }],
+  ['directions: no route, the reason is shown and it tries again', async () => {
+    phone.trip = undefined; await m.refresh(); assert.equal(m.navRoad.get(), ''); phone.routeFail = 'TomTom did not accept your key.'; phone.trip = { id: 91, name: 'Work', ...spot(1600, 0) }; await m.refresh(); gps.push(at1({ x: 0, y: 0, h: 0 }, 0)); await until('reason', () => m.navRoad.get() === 'TomTom did not accept your key.')
+    phone.routeFail = ''; await wait(150); gps.push(at1({ x: 0, y: 0, h: 0 }, 0)); await until('route', () => m.navRoad.get() === 'Oak St')
+  }],
+  ['directions: turn the crown on the clock screen to end them', async () => {
+    m.moveHighlight(1); assert.equal(at(), 'confirm'); assert.equal(m.confirmTitle.get(), 'End directions?'); m.moveHighlight(1); m.press(); assert.equal(at(), 'home'); assert.equal(m.navRoad.get(), 'Oak St', 'Cancel keeps them')
+    m.moveHighlight(-1); await wait(750); m.press(); await until('ended', () => !phone.trip && at() === 'home'); assert.equal(m.navRoad.get(), ''); await m.refresh(); assert.equal(gps.on, 0)
   }],
   ['Claude: add a task needs Confirm', async () => {
     m.press(); m.press(); assert.equal(at(), 'dictate'); phone.ask = { state: 'done', answer: 'Add to your list: Bread', draft: { kind: 'add', id: '', name: 'Bread', text: 'Bread' } }

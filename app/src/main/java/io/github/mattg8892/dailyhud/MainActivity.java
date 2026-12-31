@@ -102,7 +102,7 @@ public class MainActivity extends Activity {
         up = true;
         Bridge.start(this);
         MsgStore.setListener(this::refresh);
-        Local.setListener(this::refresh);
+        Local.setListener(() -> { refresh(); showBanner(); });
         redraw();
         Updates.check(this, false, line -> { if (up) showBanner(); });
         page.postDelayed(ticker, 3000);
@@ -180,6 +180,16 @@ public class MainActivity extends Activity {
 
     private void showBanner() {
         banner.removeAllViews();
+        String to = Trip.to();
+        if (!to.isEmpty()) {
+            LinearLayout go = Ui.row(this);
+            int q = Ui.dp(this, 12);
+            go.setPadding(Ui.dp(this, 18), q, q, q);
+            go.setBackgroundColor(0xFF12301C);
+            go.addView(Ui.text(this, "Navigating to " + to, 15, Ui.TEXT), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            go.addView(Ui.button(this, "End", true, () -> { if (Trip.stop()) Bridge.changed(); redraw(); }));
+            banner.addView(go, Ui.wide());
+        }
         String version = Updates.available(this);
         if (version.isEmpty()) return;
         LinearLayout row = Ui.row(this);

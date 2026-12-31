@@ -62,7 +62,7 @@ final class Claude {
         return tool;
     }
 
-    private static JSONArray tools(boolean canText, boolean canCall, boolean waiting, boolean tasks, boolean web, boolean canEvent) throws JSONException {
+    private static JSONArray tools(boolean canText, boolean canCall, boolean waiting, boolean tasks, boolean web, boolean canEvent, String trip) throws JSONException {
         JSONArray out = new JSONArray();
         String day = "The day as YYYY-MM-DD, or YYYY-MM-DDTHH:MM (24-hour) when they gave a clock time. Their local time.";
         out.put(may(may(tool("add_task", "Offers to add one task to the user's list. It is NOT added: the glasses ask them to confirm with a press. "
@@ -95,6 +95,10 @@ final class Claude {
         if (tasks) out.put(tool("mark_done", "Offers to mark one open task on the user's list as done. It is NOT marked: the glasses ask them to confirm with a press. "
                         + "Use only when they say a task is done or ask to check it off. 'title' must be one open task's title, copied exactly.",
                 "title", "Task title, exactly as listed"));
+        if (trip != null) out.put(tool("navigate", "Offers to start driving directions on the glasses. Nothing starts: the glasses look the place up near them and ask them to confirm with a press. "
+                        + "Use when they ask to go, drive or navigate somewhere, or for directions.",
+                "place", "What to search the map for: a business name, or a full street address with the town. Only what they said, tidied; no words like nearest."));
+        if (trip != null && !trip.isEmpty()) out.put(tool("end_navigation", "Offers to end the directions that are running. The glasses ask them to confirm with a press."));
         // Anthropic runs this one itself: Claude decides when a question needs it. Each search is billed.
         if (web) out.put(new JSONObject().put("type", "web_search_20250305").put("name", "web_search").put("max_uses", 3));
         return out;
@@ -132,6 +136,8 @@ final class Claude {
         }
         String now = cut(given.optString("now", "unknown"), 60);
         boolean canEvent = given.optBoolean("canEvent", false);
+        // null: directions are not set up. Empty: ready. Otherwise where they are going now.
+        String trip = given.has("trip") ? cut(flat(given.optString("trip", "")), 80) : null;
         String stamp = When.tidy(given.optString("localNow", ""));
         LocalDateTime clock = stamp == null || !When.timed(stamp) ? LocalDateTime.now() : LocalDateTime.parse(stamp);
         // The days are spelled out, so "Saturday" is looked up and not worked out.
@@ -147,17 +153,17 @@ final class Claude {
         try {
             JSONObject reply;
             try {
-                reply = send(api, system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, true, canEvent),
-                        messages, tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), true, canEvent));
+                reply = send(api, system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, true, canEvent, trip),
+                        messages, tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), true, canEvent, trip));
             } catch (Refused e) {
                 // If web search is switched off for the account, answer without it instead of failing.
                 if (!Pattern.compile("web.?search", Pattern.CASE_INSENSITIVE).matcher(e.getMessage()).find()) throw e;
                 web = false;
-                reply = send(api, system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, false, canEvent),
-                        messages, tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), false, canEvent));
+                reply = send(api, system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, false, canEvent, trip),
+                        messages, tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), false, canEvent, trip));
             }
-            String system = system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, web, canEvent);
-            JSONArray tools = tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), web, canEvent);
+            String system = system(now, open.size(), taskLines.toString(), events, people, texts, canText, canCall, web, canEvent, trip);
+            JSONArray tools = tools(canText, canCall, !texts.isEmpty(), !tasks.isEmpty(), web, canEvent, trip);
             // A search that runs long comes back as "paused": hand it straight back to let it finish.
             for (int i = 0; i < 3 && "pause_turn".equals(reply.optString("stop_reason")); i++) {
                 messages.put(new JSONObject().put("role", "assistant").put("content", reply.getJSONArray("content")));
@@ -217,6 +223,13 @@ final class Claude {
                 return yes("Reply to " + to + ": " + message).put("action", new JSONObject().put("kind", "reply").put("to", to).put("message", message));
             case "call_contact":
                 return yes("Call " + to + "?").put("action", new JSONObject().put("kind", "call").put("to", to));
+            case "navigate": {
+                String place = cut(flat(input.optString("place", "")), 120);
+                if (place.isEmpty()) return yes("Where do you want to go?");
+                return yes("Directions to " + place).put("action", new JSONObject().put("kind", "go").put("to", place));
+            }
+            case "end_navigation":
+                return yes("End the directions?").put("action", new JSONObject().put("kind", "stop"));
             case "add_task":
                 if (title.isEmpty()) return yes("What should the task say?");
                 {
@@ -295,7 +308,7 @@ final class Claude {
     }
 
     private static String system(String now, int count, String tasks, List<String> events, List<String> people,
-                                 List<String> texts, boolean canText, boolean canCall, boolean web, boolean canEvent) {
+                                 List<String> texts, boolean canText, boolean canCall, boolean web, boolean canEvent, String trip) {
         return String.join("\n", Arrays.asList(
                 "You are the user's assistant, answering on smart glasses with a tiny green text display.",
                 "Answer in plain text, no markdown, no lists, no emoji. Keep it under 60 words unless they ask for more.",
@@ -319,6 +332,9 @@ final class Claude {
                         + "This holds even if they call it a task or a reminder. Without a clock time, call add_task, with the day as due if they gave one. Do not ask whether they want a task or an event."
                         : "You cannot put events on their calendar until they allow it in DailyHUD's Setup on the phone; say so if they ask for the calendar. Otherwise call add_task, with the date and time as due.",
                 "If they say something like Saturday at 8 and the morning or evening is not obvious, ask. Haircuts and appointments at 8 are in the morning.",
+                trip == null ? "You cannot start directions until they add a TomTom key in DailyHUD's Setup on the phone, under Directions; say so if they ask to navigate."
+                        : "For driving directions call navigate. If they say home or work, or anything else only they would know the address of, ask for the address."
+                        + (trip.isEmpty() ? " No directions are running." : " Directions are running now, to " + trip + ". To end them call end_navigation."),
                 "Texts, replies, calls, events and every change to a task are only offered to them: they confirm each with a press, so never say it has been sent, added, changed or done.",
                 "When they ask to text or reply to someone and have not said what to say, ask only: What do you want to say? When you need anything else from them, ask one short question.",
                 web ? "You can search the web with web_search. Use it when the answer depends on current or specific facts you are not sure of (news, scores, prices, hours, weather elsewhere); do not search for things you already know. Give the answer only: no links, no source names unless they ask."

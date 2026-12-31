@@ -42,6 +42,10 @@ import java.util.concurrent.Executors;
  *   {"t": key, "op": "transcribe", "id": recId, "parts": n}          turn the recording into text
  *   {"t": key, "op": "heard", "id": recId}                           working, done (with the text) or error
  *   {"t": key, "op": "askState"}                 working, done (with the answer) or error
+ *   {"t": key, "op": "navFind", "q": "...", "lat": n, "lon": n}      places that match, nearest first
+ *   {"t": key, "op": "navStart", "name": "...", "lat": n, "lon": n}  and "navStop"
+ *   {"t": key, "op": "navRoute", "id": tripId, "lat": n, "lon": n, "heading": n}
+ *   {"t": key, "op": "navRoads", "lat": n, "lon": n, "reach": meters, "wide": false, "fine": meters}
  *   {"t": key, "op": "wait", "v": n}             answers as soon as something changes (a new text, a call), or after 25 s
  */
 final class Bridge {
@@ -108,6 +112,7 @@ final class Bridge {
         final Context app = context.getApplicationContext();
         final String key = key(app);
         Local.open(app);
+        Trip.open(app);
         acceptor = new Thread(() -> {
             try (ServerSocket s = new ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1"))) {
                 server = s;
@@ -231,10 +236,15 @@ final class Bridge {
                 JSONArray alerts = new JSONArray();
                 for (Alerts.Alert a : Alerts.list(System.currentTimeMillis())) alerts.put(new JSONObject().put("id", a.id).put("app", a.app).put("text", a.text));
                 out.put("alerts", alerts);
-                Nav.Step step = Nav.now();
+                // One set of directions at a time: DailyHUD's own, else Google Maps'.
+                JSONObject trip = Trip.json();
+                if (trip != null) out.put("trip", trip);
+                Nav.Step step = trip != null ? null : Nav.now();
                 if (step != null) out.put("nav", new JSONObject().put("distance", step.distance).put("turn", step.turn).put("arrive", step.arrive).put("arrow", step.arrow).put("road", step.road));
                 return out;
             }
+            case "navFind": case "navStart": case "navStop": case "navRoute": case "navRoads":
+                return Trip.handle(app, op, in);
             case "alertDone":
                 Alerts.done(in.optString("id", ""));
                 return out.put("ok", true);

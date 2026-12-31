@@ -90,6 +90,7 @@ final class Ask {
                         .put("localNow", LocalDateTime.now().withNano(0).toString())
                         .put("now", ZonedDateTime.now().format(
                                 DateTimeFormatter.ofPattern("EEEE MMM d yyyy, h:mm a zzz", Locale.US)));
+                if (TomTomKey.isSet(app)) body.put("trip", Trip.to());
                 JSONObject out = Claude.ask(new Anthropic(ClaudeKey.get(app), 45000), body, Tasks.open());
                 ok = out.optBoolean("ok");
                 text = ok ? out.optString("answer", "") : out.optString("error", "No answer");
@@ -130,6 +131,10 @@ final class Ask {
                     } else if ("add".equals(kind) && !to.isEmpty()) {
                         drafted = new JSONObject().put("kind", "add").put("id", "").put("name", to).put("text", act.optString("say", to))
                                 .put("due", act.optString("due", "")).put("urgent", act.optBoolean("urgent"));
+                    } else if ("go".equals(kind)) {
+                        drafted = new JSONObject().put("kind", "go").put("id", "").put("name", to).put("text", to);
+                    } else if ("stop".equals(kind)) {
+                        drafted = new JSONObject().put("kind", "stop").put("id", "").put("name", Trip.to()).put("text", "");
                     } else if ("done".equals(kind) && !act.optString("id", "").isEmpty()) {
                         drafted = new JSONObject().put("kind", "done").put("id", act.optString("id")).put("name", to).put("text", to);
                     } else if ("change".equals(kind)) {

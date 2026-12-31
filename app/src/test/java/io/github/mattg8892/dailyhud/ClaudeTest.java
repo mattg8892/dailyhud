@@ -215,4 +215,18 @@ public class ClaudeTest {
         a = Claude.tidy(new Fake().say(200, text("OK")), "see you at the game tonight around seven or so", null);
         assertFalse(a.getBoolean("tidied"));
     }
+
+    @Test public void directionsAreOnlyOffered() throws Exception {
+        Fake f = new Fake().say(200, text("ok"));
+        Claude.ask(f, q("hi"), tasks());
+        assertFalse(toolNames(f.sent.get(0)).contains("navig"));
+        assertTrue(f.sent.get(0).getString("system").contains("TomTom key"));
+        f = new Fake().say(200, use("navigate", new JSONObject().put("place", " Menards  Springfield ")));
+        JSONObject a = Claude.ask(f, q("take me to Menards").put("trip", ""), tasks()).getJSONObject("action");
+        assertEquals("go|Menards Springfield", a.getString("kind") + "|" + a.getString("to"));
+        assertFalse(toolNames(f.sent.get(0)).contains("end_navigation"));
+        f = new Fake().say(200, use("end_navigation", new JSONObject()));
+        assertEquals("stop", Claude.ask(f, q("stop navigating").put("trip", "Menards"), tasks()).getJSONObject("action").getString("kind"));
+        assertTrue(f.sent.get(0).getString("system").contains("running now, to Menards"));
+    }
 }

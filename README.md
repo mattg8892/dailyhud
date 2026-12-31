@@ -16,12 +16,13 @@ iPhone is not supported: it does not let an app see or answer other apps' notifi
 - Shows new texts and lets you answer by voice. Text or call your starred contacts.
 - Keeps a task list, added by voice or on the phone.
 - Shows today's and tomorrow's calendar.
+- Turn-by-turn directions with a mini map, started by voice, using **your own free TomTom API key**. Or the next turn from Google Maps, without a map.
 - Pops up notifications from other apps you pick (none until you pick them).
 - Answers questions with Claude, using **your own Anthropic API key**. Claude can suggest a text, a call, a task or a calendar event; nothing happens until you press.
 
 ## Privacy
 
-There is no DailyHUD server, account, ads or analytics. Tasks and your key stay on your phone; the key is encrypted with Android's Keystore.
+There is no DailyHUD server, account, ads or analytics. Tasks and your keys stay on your phone; the keys are encrypted with Android's Keystore.
 
 Notifications from other apps and Google Maps directions go only to your glasses, never to Anthropic.
 
@@ -32,6 +33,8 @@ What leaves the phone:
 | Anthropic | You ask Claude something | Your question and recent back-and-forth, open tasks, calendar through tomorrow, quick contact names, waiting texts |
 | Anthropic | You dictate, with a key saved | The words, and quick contact names for spelling |
 | Open-Meteo | Every 15 minutes while the glasses app runs, if you allow location | Your location rounded to about 7 miles, for the temperature |
+| TomTom | You ask for directions, or leave the route | The place you asked for, where you are, your direction of travel, where you are going |
+| OpenFreeMap | Directions are running | Which squares of map to load (about a mile across), for the streets on the mini map |
 | GitHub | About once a day, when you open the phone app | A request for the latest version number |
 
 Speech is turned into words by your phone's own speech recognizer, which may use its maker's service. Texts and calls go through your phone and carrier as usual.
@@ -41,4 +44,8 @@ Speech is turned into words by your phone's own speech recognizer, which may use
 - Phone app: `gradle :app:testReleaseUnitTest :app:assembleRelease` (JDK 17). It comes out unsigned.
 - Glasses app: in `glasses-app/`, `npm install`, then `npm run check`, `npm run sim` and `npm run build`.
 
-DailyHUD is an independent project, not made or endorsed by RayNeo or Anthropic.
+Mini map: [OpenFreeMap](https://openfreemap.org) © [OpenMapTiles](https://www.openmaptiles.org/), data from [OpenStreetMap](https://www.openstreetmap.org/copyright). Directions: © TomTom.
+
+Directions are an aid only. Follow the road, the signs and your car first.
+
+DailyHUD is an independent project, not made or endorsed by RayNeo, Anthropic or TomTom.

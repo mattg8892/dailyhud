@@ -1,7 +1,8 @@
 // Shared state and actions. The glasses and phone screens both read from here.
 import { navigationController, scrollController, speechRecognition, state, storage, Toast, type ScrollController, type State } from 'rapp'
 import { startRecording, type Recording } from './recorder'
-import { alertDone, askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, type Draft, type Hub, type Message, type Task } from './link'
+import { alertDone, askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, navStart, type Place, type Draft, type Hub, type Message, type Task } from './link'
+import { distanceText, endTrip, guide, onGuide, places, setSeen, setTrip, tripName } from './trip'
 
 export const CANNED = [
   'Yes',
@@ -35,6 +36,7 @@ export const bellOn = state(0)            // 1 shows the bell, 0 hides it
 export const bellCount = state('')
 export const cornerBattery = state('')    // "Glasses 76%" or "Phone 82%"
 export const cornerLine = state('')       // the one centered line: time, date, temperature, battery
+export const homeLine = state('')         // the same on the collapsed screen; only the clock while directions run
 export const peek = state('')
 export const navDistance = state('')
 export const navRoad = state('')
@@ -65,6 +67,7 @@ export const calTitle = state('Today')
 export const calText = state('')
 export const callWho = state('')
 export const confirmYes = state('Send')
+export const offerAgain = state('Retry')    // Next while choosing between places
 export const useLabel = state('Done')       // the first button while dictating: Done, then Send or Ask
 export const ansTitle = state('Claude')
 export const ansText = state('')
@@ -124,6 +127,7 @@ function paint(): void {
 
 /** Call after any change of screen: the highlight starts on the first (main) button. */
 export function enter(start = 0): void {
+  setSeen(route() === 'home')
   selected = start
   mainButton = start
   paint()
@@ -131,6 +135,8 @@ export function enter(start = 0): void {
 }
 
 export function moveHighlight(step: 1 | -1): void {
+  // On the way somewhere, a turn of the crown on the clock screen offers to end the directions.
+  if (route() === 'home' && tripName()) { askEndTrip(); return }
   if (onCard()) holdCard()
   awake()
   const n = COUNT[route()]
@@ -186,7 +192,7 @@ function awake(): void {
     // Never shrink mid-sentence, mid-send, or while the phone is ringing.
     if (listening || sending || thinking || transcribing || route() === 'call') awake()
     else collapse()
-  }, route() === 'answer' ? IDLE_ANSWER_MS : route() === 'dictate' || route() === 'offer' ? IDLE_DICTATED_MS : IDLE_MS)
+  }, route() === 'answer' ? IDLE_ANSWER_MS : route() === 'dictate' || route() === 'offer' ? IDLE_DICTATED_MS : route() === 'confirm' && tripName() ? 8000 : IDLE_MS)
 }
 
 /** A press on the corner: the dashboard, with Claude highlighted, so a second press starts talking. */
@@ -298,6 +304,8 @@ export function nudgeGap(step: 1 | -1): void {
 function paintCorner(): void {
   const pad = ' '.repeat(topGap.get())
   put(cornerLine, topParts().join(`${pad}·${pad}`))
+  // Directions have the corners to themselves: only the clock stays, between them.
+  put(homeLine, going() ? clock.get().split('  ·  ')[0] : cornerLine.get())
 }
 
 /** What a day's tile says: the time of its first event, or how many when none has a time. */
@@ -614,7 +622,8 @@ function cancelStep(): void {
 }
 
 /** The last step: what is about to happen, with Confirm (or Send), Retry and Cancel. */
-function askOffer(title: string, text: string, yes: string, action: () => Promise<void>, retry: () => void): void {
+function askOffer(title: string, text: string, yes: string, action: () => Promise<void>, retry: () => void, middle = 'Retry'): void {
+  put(offerAgain, middle)
   onYes = action
   offerRetry = retry
   confirmShownAt = Date.now()
@@ -633,7 +642,15 @@ function offerDraft(draft: Draft): void {
     nav.pop()
     openAsk()
   }
-  if (kind === 'call') {
+  if (kind === 'go') {
+    offerPlace(again)
+  } else if (kind === 'stop') {
+    askOffer('End directions?', tripName() || draft.name, 'End', async () => {
+      await endTrip()
+      Toast.show('Directions ended')
+      collapse()
+    }, again)
+  } else if (kind === 'call') {
     askOffer(`Call ${draft.name}?`, 'Your phone places the call.', 'Confirm', async () => {
       await dialPerson(draft.id)
       Toast.show(`Calling ${draft.name}`)
@@ -686,6 +703,55 @@ function offerDraft(draft: Draft): void {
     }, () => redoDraft(draft))
   }
 }
+
+// ---- Directions ----------------------------------------------------------------------
+
+let choices: Place[] = []         // places that match what was asked for, nearest first
+let choice = 0
+let inMiles = true
+
+/** The place to go, with Confirm, Next (or Retry when there is only one) and Cancel. */
+function offerPlace(again: () => void): void {
+  const place = choices[choice]
+  if (!place) return
+  const many = choices.length > 1
+  const where = place.address && place.address !== place.name ? `${clip(place.address, 60)}\n` : ''
+  askOffer(`Go to ${clip(place.name, 30)}?`, `${where}${distanceText(place.meters, inMiles)} away${many ? `  (${choice + 1} of ${choices.length})` : ''}`, 'Confirm', async () => {
+    await navStart(place)
+    collapse()
+    void refreshAfterChange()
+  }, many ? () => {
+    choice = (choice + 1) % choices.length
+    nav.pop()
+    offerPlace(again)
+  } : again, many ? 'Next' : 'Retry')
+}
+
+function askEndTrip(): void {
+  askConfirm('End directions?', tripName(), 'End', async () => {
+    await endTrip()
+    Toast.show('Directions ended')
+    collapse()
+  })
+}
+
+/** True while turns are on the clock screen, whoever they come from. */
+function going(): boolean {
+  return guide !== undefined || (!notice && info.nav !== undefined)
+}
+
+/** The left side of the clock screen: arrow, distance and road. */
+function paintNav(): void {
+  // DailyHUD's own directions go on even when the phone app is slow to answer. Those from Google Maps
+  // do not: they come through the phone app, and an old turn is worse than none.
+  const go = guide ?? (notice ? undefined : info.nav)
+  put(navDistance, go ? go.distance || (guide ? '' : 'Next') : '')
+  put(navRoad, go ? clip(go.road || info.nav?.turn || '', 44) : '')
+  const arrow = ARROWS.includes(go?.arrow ?? '') ? go!.arrow! : ''
+  if (arrow) put(navArrow, `@nav-${arrow}.svg`)
+  put(navArrowOn, arrow ? 1 : 0)
+}
+onGuide(() => { if (route() === 'home') showHome() })
 
 // ---- A new task by voice --------------------------------------------------------
 
@@ -893,15 +959,9 @@ function showHome(): void {
   // Under the clock: missed calls, else a problem to fix.
   const n = info.missed.length
   const missedLine = n > 0 ? `Missed call: ${clip(info.missed[n - 1], 30)}${n > 1 ? ` (+${n - 1})` : ''}` : ''
-  // While Google Maps is navigating, the next turn stays up here instead. If the phone is lost the
-  // directions go too: an old turn is worse than none.
-  const go = notice ? undefined : info.nav
-  put(navDistance, go ? go.distance || 'Next' : '')
-  put(navRoad, go ? clip(go.road || go.turn, 44) : '')
-  const arrow = ARROWS.includes(go?.arrow ?? '') ? go!.arrow! : ''
-  if (arrow) put(navArrow, `@nav-${arrow}.svg`)
-  put(navArrowOn, arrow ? 1 : 0)
-  put(peek, go ? '' : missedLine || notice)
+  // While there are directions, the next turn stays up here instead.
+  paintNav()
+  put(peek, going() ? '' : missedLine || notice)
 }
 
 // ---- The new-text card ---------------------------------------------------------------
@@ -1484,6 +1544,7 @@ async function refreshOnce(): Promise<void> {
     const result = await hub()
     info = result
     misses = 0
+    setTrip(result.trip)
     messages = result.messages.filter(m => answered.get(m.key) !== stampOf(m))
     if (wasNewest) index = 0
     else {
@@ -2378,6 +2439,21 @@ async function submitAsk(question: string): Promise<void> {
   } catch (error) {
     if (my !== askRun) return
     text = explain(error)
+  }
+  if (drafted?.kind === 'go') {
+    showAnswer('Looking it up…', drafted.name)
+    try {
+      const got = await places(drafted.name)
+      if (my !== askRun) return
+      choices = got.found
+      choice = 0
+      inMiles = got.miles
+      if (choices.length === 0) { text = `I could not find ${drafted.name}. Try the street address.`; drafted = undefined }
+    } catch (error) {
+      if (my !== askRun) return
+      text = explain(error)
+      drafted = undefined
+    }
   }
   thinking = false
   showAnswer(title, text)

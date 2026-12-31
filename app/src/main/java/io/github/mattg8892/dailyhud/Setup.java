@@ -35,7 +35,7 @@ final class Setup {
     String signature() {
         return MainActivity.hasAccess(a) + "," + ReplyListenerService.connected + "," + linkLine() + "," + ClaudeKey.isSet(a) + ","
                 + Transcriber.allowed(a) + People.canRead(a) + People.canText(a) + People.canCall(a)
-                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + MapsWatch.on(a) + Nav.raw() + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine;
+                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + MapsWatch.on(a) + Nav.raw() + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine + TomTomKey.isSet(a) + Trip.to();
     }
 
     void draw(LinearLayout list) {
@@ -110,8 +110,24 @@ final class Setup {
         if (access) add(c, "Choose apps", false, () -> AlertApps.choose(a, redraw));
         else note(c, "Do step 1 first.");
 
+        boolean way = TomTomKey.isSet(a);
+        c = card("8. Directions with a mini map", way, way ? "Ready. Press Claude on the glasses and say \"take me to\" and a place." : "Turn-by-turn directions with a mini map on the glasses. Needs your own free TomTom key, and Claude (step 4) to start them by voice.");
+        if (!Trip.to().isEmpty()) {
+            note(c, "Navigating to " + Trip.to() + ".");
+            add(c, "End directions", true, () -> { if (Trip.stop()) Bridge.changed(); redraw.run(); });
+        }
+        note(c, "What is sent: where you are and where you are going, to TomTom, for the route. The streets on the mini map come from OpenFreeMap, which can tell roughly what area you are in. "
+                + "The glasses app also needs location allowed in the RayNeo app. Follow the road, the signs and your car first.");
+        if (way) {
+            add(c, "Change key", false, this::enterTomTom);
+            add(c, "Remove key", false, () -> Ui.sure(a, "Remove your TomTom key?", "DailyHUD's own directions stop working until you add a key again.", "Remove", () -> { Trip.stop(); TomTomKey.remove(a); Bridge.changed(); redraw.run(); }));
+        } else {
+            add(c, "Add your key", true, this::enterTomTom);
+            add(c, "Get a free key from TomTom", false, () -> MainActivity.browse(a, "https://developer.tomtom.com/"));
+        }
+
         boolean maps = MapsWatch.on(a);
-        c = card("8. Google Maps directions", maps, maps ? "On. Start directions in Google Maps and the next turn shows on the glasses' clock screen." : "Shows the next turn and the distance to it on the glasses while Google Maps is navigating.");
+        c = card("9. Google Maps directions (backup)", maps, maps ? "On. Start directions in Google Maps and the next turn shows on the glasses, without a map. While DailyHUD's own directions run, these stay off the glasses." : "Shows the next turn and the distance to it on the glasses while Google Maps is navigating. No mini map.");
         note(c, "It can run a moment behind and depends on how Google Maps words things. Follow the road, the signs and your car first.");
         if (access) add(c, maps ? "Turn off" : "Turn on", !maps, () -> { MapsWatch.set(a, !maps); redraw.run(); });
         else note(c, "Do step 1 first.");
@@ -126,7 +142,7 @@ final class Setup {
 
         boolean near = PhoneInfo.canReadBluetooth(a);
         int glasses = PhoneInfo.glassesBattery(a);
-        c = card("9. Glasses battery", near, !near ? "Lets DailyHUD look for the glasses' battery level."
+        c = card("10. Glasses battery", near, !near ? "Lets DailyHUD look for the glasses' battery level."
                 : glasses >= 0 ? "Glasses " + glasses + "%." : "Android is not reporting the glasses' battery, so the glasses show the phone's.");
         if (!near && Build.VERSION.SDK_INT >= 31) add(c, "Allow nearby devices", false, () -> ask(Manifest.permission.BLUETOOTH_CONNECT));
 
@@ -135,8 +151,9 @@ final class Setup {
         note(about, "DailyHUD " + Updates.installed(a) + (updateLine.isEmpty() ? "" : "\n" + updateLine));
         add(about, "Check for a new version", false, () -> Updates.check(a, true, line -> { updateLine = line; redraw.run(); }));
         note(about, "Your tasks and key stay on this phone. The developer has no server and gets nothing. "
-                + "DailyHUD talks to Anthropic when you use Claude or dictate with a key saved, and to GitHub once a day to see if there is a new version. "
+                + "DailyHUD talks to Anthropic when you use Claude or dictate with a key saved, to TomTom and OpenFreeMap while its own directions are in use, and to GitHub once a day to see if there is a new version. "
                 + "The glasses app gets the temperature from Open-Meteo, using your rough location. Your phone's speech recognizer may use its maker's service.");
+        note(about, "Mini map: OpenFreeMap © OpenMapTiles. Data from OpenStreetMap. Directions: © TomTom.");
         note(about, "Deleting this app deletes its tasks.");
         note(about, "An independent project. Not made or endorsed by RayNeo or Anthropic.");
         list.addView(about, Ui.wide(a, 12));
@@ -162,47 +179,66 @@ final class Setup {
         }
     }
 
+    /** Looks at a key that was typed in: null when it is good, else what is wrong with it. */
+    private interface Check { String problem(String key); }
+    private interface Keep { boolean save(String key); }
+    private static final String UNCHECKED = "";       // could not be checked just now: it is saved anyway
+
     private void enterKey() {
-        EditText field = Ui.field(a, "sk-ant-…");
+        enter("Your Claude key", "sk-ant-…", "Paste the key from your Anthropic account. It is checked with Anthropic, then saved encrypted on this phone.",
+                "sk-ant-[A-Za-z0-9_\\-]{20,}", "That does not look like an Anthropic key. It starts with sk-ant-.", key -> {
+                    int status;
+                    try { status = new Anthropic(key, 10000).check(); } catch (Exception e) { status = -1; }
+                    return status == 401 || status == 403 ? "Anthropic did not accept that key. Copy it again, or make a new one." : status >= 200 && status < 300 ? null : UNCHECKED;
+                }, key -> ClaudeKey.save(a, key));
+    }
+
+    private void enterTomTom() {
+        enter("Your TomTom key", "TomTom API key", "Paste the API key from your TomTom developer account. It is tried once with TomTom, then saved encrypted on this phone.",
+                "[A-Za-z0-9]{20,64}", "That does not look like a TomTom key. It is one long run of letters and numbers.",
+                key -> new TomTom(key, Web::get).check(), key -> TomTomKey.save(a, key));
+    }
+
+    private void enter(String title, String hint, String words, String shape, String wrongShape, Check check, Keep keep) {
+        EditText field = Ui.field(a, hint);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        TextView line = Ui.text(a, "Paste the key from your Anthropic account. It is checked with Anthropic, then saved encrypted on this phone.", 15, Ui.SOFT);
+        TextView line = Ui.text(a, words, 15, Ui.SOFT);
         LinearLayout box = Ui.column(a);
         int p = Ui.dp(a, 20);
         box.setPadding(p, p / 2, p, 0);
         box.addView(line, Ui.wide());
         box.addView(field, Ui.wide(a, 12));
-        AlertDialog d = new AlertDialog.Builder(a).setTitle("Your Claude key").setView(box)
+        AlertDialog d = new AlertDialog.Builder(a).setTitle(title).setView(box)
                 .setNegativeButton("Cancel", null).setPositiveButton("Save", null).create();
         if (d.getWindow() != null) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);   // no screenshots of it
         d.show();
         Button save = d.getButton(AlertDialog.BUTTON_POSITIVE);
         save.setOnClickListener(v -> {
             final String key = field.getText().toString().trim();
-            if (!key.matches("sk-ant-[A-Za-z0-9_\\-]{20,}")) {
-                line.setText("That does not look like an Anthropic key. It starts with sk-ant-.");
+            if (!key.matches(shape)) {
+                line.setText(wrongShape);
                 line.setTextColor(Ui.AMBER);
                 return;
             }
             save.setEnabled(false);
-            line.setText("Checking with Anthropic…");
+            line.setText("Checking…");
             line.setTextColor(Ui.SOFT);
             Thread t = new Thread(() -> {
-                int status;
-                try { status = new Anthropic(key, 10000).check(); } catch (Exception e) { status = -1; }
-                final int got = status;
+                final String problem = check.problem(key);
                 new Handler(Looper.getMainLooper()).post(() -> {
                     if (!d.isShowing() || a.isFinishing() || a.isDestroyed()) return;
                     save.setEnabled(true);
-                    if (got == 401 || got == 403) {
-                        line.setText("Anthropic did not accept that key. Copy it again, or make a new one.");
+                    if (problem != null && !problem.isEmpty()) {
+                        line.setText(problem);
                         line.setTextColor(Ui.AMBER);
-                    } else if (!ClaudeKey.save(a, key)) {
+                    } else if (!keep.save(key)) {
                         line.setText("This phone could not store the key safely, so it was not saved.");
                         line.setTextColor(Ui.AMBER);
                     } else {
                         d.dismiss();
-                        say(got >= 200 && got < 300 ? "Key accepted and saved" : "Key saved. Anthropic could not be reached to check it.");
+                        say(problem == null ? "Key accepted and saved" : "Key saved. It could not be checked just now.");
+                        Bridge.changed();
                         redraw.run();
                     }
                 });

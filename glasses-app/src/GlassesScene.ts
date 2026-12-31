@@ -1,10 +1,12 @@
-import { Column, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
+import { Column, Custom, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
   BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
-  confirmYes, cornerLine, dashText, navArrow, navArrowOn, navDistance, navRoad, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
+  confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
 import { noteKey } from './crown'
+import { drawPlain, drawSheet } from './map'
+import { GLIDE_MS, MARKER, SHEET, WINDOW, ZOOM, mapOn, mapTurn, plainOn, plainPrint, prints, sheetOn, slideX, slideY } from './trip'
 
 const FULL = Dimension.percent(1.0)
 const DIM = 0x2ea646          // a dimmer green, for what matters less
@@ -85,12 +87,12 @@ function Tile(i: number, top: State<string> | string | undefined, name: string, 
 
 // The time, date and temperature. The very same line, in the very same place, on the collapsed
 // screen and on the dashboard, so it never moves when the dashboard opens.
-function TopLine(): UI {
+function TopLine(line: State<string> = cornerLine): UI {
   // The bell and its count sit at the right-hand end. The same width is left empty at the other
   // end, so the time line itself stays dead center whether the bell is lit or not.
   return Row({ align: 'center', justify: 'center' }, [
     Space(56),
-    Text({ str: cornerLine, maxLines: 1 }).style({ fontSize: 22, textColor: GREEN }),
+    Text({ str: line, maxLines: 1 }).style({ fontSize: 22, textColor: GREEN }),
     Space(6),
     Image({ res: '@bell.svg' }).style({ width: 22, height: 22, opacity: bellOn }),
     Space(4),
@@ -98,28 +100,66 @@ function TopLine(): UI {
   ])
 }
 
+// One sheet of the mini map. It is drawn once; the glasses slide it along by themselves.
+function Sheet(i: 0 | 1): UI {
+  return Stack({}, [
+    Custom({ bind: prints[i], draw: ({ canvas, rect, context }) => { if (rect && context.n > 0) drawSheet(canvas, rect, i) } })
+      .style({ width: SHEET, height: SHEET })
+      .animate({ translateX: slideX[i], translateY: slideY[i] }, { duration: GLIDE_MS, easing: 'linear' }),
+  ]).style({ width: SHEET, height: SHEET }).animate({ opacity: sheetOn[i] }, { duration: 200, easing: 'linear' })
+}
+
+function Black(x: number, y: number, width: number, height: number): UI {
+  return Stack({}, []).style({ width, height, background: BLACK, layoutGravity: 'topStart', translateX: x, translateY: y })
+}
+
+// The mini map, top right. The sheets turn about the marker so the way ahead is always up. They are
+// larger than the window, and black (which this lens does not light at all) covers what sticks out.
+function MiniMap(): UI {
+  const right = WINDOW.x + WINDOW.w
+  const bottom = WINDOW.y + WINDOW.h
+  return Stack({ gravity: 'topStart' }, [
+    Stack({}, [
+      Stack({}, [
+        Stack({}, [Sheet(0), Sheet(1)]).style({ width: SHEET, height: SHEET }).animate({ rotation: mapTurn }, { duration: GLIDE_MS, easing: 'linear' }),
+      ]).style({ width: SHEET, height: SHEET, scaleX: ZOOM, scaleY: ZOOM }),
+    ]).style({ width: SHEET, height: SHEET, layoutGravity: 'topStart', translateX: MARKER.x - SHEET / 2, translateY: MARKER.y - SHEET / 2 }),
+    Custom({ bind: plainPrint, draw: ({ canvas, rect, context }) => { if (rect && context.n > 0) drawPlain(canvas, rect) } })
+      .style({ width: WINDOW.w, height: WINDOW.h, layoutGravity: 'topStart', translateX: WINDOW.x, translateY: WINDOW.y, opacity: plainOn }),
+    Black(0, 0, WINDOW.x, 220),
+    Black(right, 0, 540 - right, 220),
+    Black(WINDOW.x, 0, WINDOW.w, WINDOW.y),
+    Black(WINDOW.x, bottom, WINDOW.w, 220 - bottom),
+    Image({ res: '@map-frame.svg' }).style({ width: WINDOW.w, height: WINDOW.h, layoutGravity: 'topStart', translateX: WINDOW.x, translateY: WINDOW.y }),
+    Image({ res: '@map-me.svg' }).style({ width: 22, height: 22, layoutGravity: 'topStart', translateX: MARKER.x - 11, translateY: MARKER.y - 11 }),
+  ]).style({ width: 540, height: 220, opacity: mapOn })
+}
+
 // Collapsed. Almost all of the lens stays dark: one centered line at the top with the time, date,
 // temperature and battery, then a bell with a count when texts are waiting. There are no buttons
 // here; a press opens the dashboard.
+// Directions take the two top corners: arrow, distance and road on the left, the mini map on the right.
+// The middle stays clear, with just the clock on top.
 function Home(): UI {
-  return Column({ align: 'center' }, [
-    TopLine(),
-    Space(8),
-    // A fixed box: it starts out empty, and an empty line with no size of its own has no room to
-    // show a line that arrives later.
-    // The same goes for the directions, which lie over it: only one of the two ever holds words.
-    Stack({ gravity: 'topCenter' }, [
+  return Stack({ gravity: 'topStart' }, [
+    MiniMap(),
+    Column({ align: 'center' }, [
+      TopLine(homeLine),
+      Space(8),
+      // A fixed box: it starts out empty, and an empty line with no size of its own has no room to
+      // show a line that arrives later.
       Text({ str: peek, maxLines: 3, align: 'center', gravity: 'topCenter' }).style({ width: 508, height: 160, fontSize: 24, textColor: GREEN }),
-      // Directions keep to the left edge: arrow, distance, road. The middle and the right stay dark.
-      Row({}, [
-        Column({}, [
-          Image({ res: navArrow }).style({ width: 72, height: 72, opacity: navArrowOn }),
-          Text({ str: navDistance, maxLines: 1 }).style({ width: 170, height: 40, fontSize: 30, textColor: GREEN }),
-          Text({ str: navRoad, maxLines: 2 }).style({ width: 170, height: 48, fontSize: 18, textColor: DIM }),
-        ]).style({ width: 170, height: 160 }),
-      ]).style({ width: 508, height: 160 }),
-    ]).style({ width: 508, height: 160 }),
-  ]).style(SCREEN)
+    ]).style({ width: FULL, height: FULL, padding: EDGE }),
+    Column({}, [
+      Row({ align: 'center' }, [
+        Image({ res: navArrow }).style({ width: 48, height: 48, opacity: navArrowOn }),
+        Space(8),
+        Text({ str: navDistance, maxLines: 1, gravity: 'centerStart' }).style({ width: 112, height: 48, fontSize: 30, textColor: GREEN }),
+      ]),
+      Space(4),
+      Text({ str: navRoad, maxLines: 3 }).style({ width: 168, height: 70, fontSize: 18, textColor: DIM }),
+    ]).style({ width: 184, height: 150, padding: { left: 16, top: 6, right: 0, bottom: 0 } }),
+  ]).style({ width: FULL, height: FULL, background: BLACK })
 }
 
 // One line in the middle, as wide as the box of the new-text card, so the two always line up. The line
@@ -360,7 +400,7 @@ function Offer(): UI {
     Row({ align: 'center' }, [
       Key('offer', 0, confirmYes, 164),
       Space(8),
-      Key('offer', 1, 'Retry', 164),
+      Key('offer', 1, offerAgain, 164),
       Space(8),
       Key('offer', 2, 'Cancel', 164),
     ]),

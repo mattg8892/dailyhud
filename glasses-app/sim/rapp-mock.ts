@@ -2,7 +2,19 @@
 import net from 'node:net'
 export const toasts: string[] = []
 export const store = new Map<string, unknown>()
-export function state<T>(v: T) { let x = v; return { get: () => x, set: (n: T) => { x = n } } }
+export function state<T>(v: T) { let x = v; return { get: () => x, set: (n: T) => { x = n }, update: (f: (d: T) => void) => { f(x) } } }
+export function State(_: unknown, __?: unknown) { /* marks a class as watchable */ }
+export const gps = { on: 0, at: undefined as Record<string, unknown> | undefined, push(_: Record<string, unknown>) { /* nobody listens yet */ } }
+export const location = { phone: {
+  getCurrentPosition: async () => { if (!gps.at) throw { code: 'LOCATION_UNAVAILABLE' }; return gps.at },
+  watchPosition: async () => {
+    gps.on++; let f: ((p: unknown) => void) | undefined
+    gps.push = p => { gps.at = p; f?.(p) }
+    return { current: gps.at ?? null, onUpdate: (g: (p: unknown) => void) => { f = g; return () => { f = undefined } }, onError: () => () => undefined, stop: async () => { gps.on-- } }
+  },
+} }
+/** Paths are kept as SVG, so a sheet can be looked at. */
+export class PathBuilder { d = ''; moveTo(x: number, y: number) { this.d += `M${x},${y}`; return this } lineTo(x: number, y: number) { this.d += `L${x},${y}`; return this } build() { return this.d } }
 export const storage = { get: async (k: string) => store.get(k), set: async (k: string, v: unknown) => { store.set(k, v) } }
 export const Toast = { show: (m: string) => { toasts.push(m) }, clear() {} }
 export function navigationController(o: { initialRoute: string }) {

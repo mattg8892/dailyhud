@@ -16,11 +16,14 @@ iPhone is not supported: it does not let an app see or answer other apps' notifi
 - Shows new texts and lets you answer by voice. Text or call your starred contacts.
 - Keeps a task list, added by voice or on the phone.
 - Shows today's and tomorrow's calendar.
+- Pops up notifications from other apps you pick (none until you pick them).
 - Answers questions with Claude, using **your own Anthropic API key**. Claude can suggest a text, a call, a task or a calendar event; nothing happens until you press.
 
 ## Privacy
 
 There is no DailyHUD server, account, ads or analytics. Tasks and your key stay on your phone; the key is encrypted with Android's Keystore.
+
+Notifications from other apps go only to your glasses, never to Anthropic.
 
 What leaves the phone:
 

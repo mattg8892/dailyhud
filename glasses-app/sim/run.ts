@@ -83,6 +83,25 @@ const tests: Array<[string, () => Promise<void>]> = [
     phone.messages = [msg('k6', 'Eve', 10)]; await m.refresh(); assert.equal(at(), 'card'); phone.call = { ...phone.call, ringing: true, who: 'Mom', since: 3 }; await m.refresh(); assert.equal(at(), 'call')
     phone.call.ringing = false; await m.refresh(); assert.equal(at(), 'home'); phone.messages = []; await m.refresh()
   }],
+  ['another app: pops up with Close, once each, one at a time', async () => {
+    phone.log.length = 0; phone.alerts = [{ id: 'a1', app: 'Claude', text: 'Your answer is ready' }, { id: 'a2', app: 'Mail', text: 'Invoice' }]; await m.refresh()
+    assert.equal(at(), 'alert'); assert.equal(m.cardWho.get(), 'Claude'); assert.equal(m.cardShort.get(), 'Your answer is ready'); assert.equal(m.bellCount.get(), '')
+    m.press(); assert.equal(at(), 'home'); await m.refresh(); assert.equal(m.cardWho.get(), 'Mail'); m.press(); await wait(100); await m.refresh(); assert.equal(at(), 'home'); assert.deepEqual(phone.log.map(q => q.op + q.id), ['alertDonea1', 'alertDonea2'])
+  }],
+  ['another app: a long one scrolls and leaves by itself', async () => {
+    m.setScroll(1, false); scrolls.length = 0; phone.alerts = [{ id: 'a3', app: 'Claude', text: 'This one is long enough that it cannot fit in the box, so it has to glide upward until the last word can be read.' }]; await m.refresh()
+    await until('the end', () => scrolls.some(Number.isNaN)); await until('gone', () => at() === 'home', 14000); await wait(100); assert.equal(phone.alerts.length, 0); await m.refresh(); assert.equal(at(), 'home'); m.setScroll(8, false)
+  }],
+  ['another app: a text or a call goes first, then it comes back', async () => {
+    phone.alerts = [{ id: 'a4', app: 'Claude', text: 'Done' }]; await m.refresh(); assert.equal(at(), 'alert')
+    phone.messages = [{ key: 'k20', who: 'Ann', app: 'Messages', text: 'Hi', when: 40, gone: false }]; await m.refresh(); assert.equal(at(), 'card'); assert.equal(m.cardWho.get(), 'Ann'); assert.equal(m.nav.depth(), 2)
+    phone.messages = []; await m.refresh(); assert.equal(at(), 'alert')
+    phone.call = { ...phone.call, ringing: true, who: 'Mom', since: 44 }; await m.refresh(); assert.equal(at(), 'call'); phone.call.ringing = false; await m.refresh(); assert.equal(at(), 'alert')
+    phone.alerts = []; await m.refresh(); assert.equal(at(), 'home', 'opened on the phone')
+  }],
+  ['another app: never interrupts an open screen', async () => {
+    m.press(); phone.alerts = [{ id: 'a5', app: 'Claude', text: 'Later' }]; await m.refresh(); assert.equal(at(), 'dash'); m.collapse(); await m.refresh(); assert.equal(at(), 'alert'); m.press(); await wait(100)
+  }],
   ['Claude: add a task needs Confirm', async () => {
     m.press(); m.press(); assert.equal(at(), 'dictate'); phone.ask = { state: 'done', answer: 'Add to your list: Bread', draft: { kind: 'add', id: '', name: 'Bread', text: 'Bread' } }
     await speak('add bread'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmTitle.get(), 'Add this to your tasks?'); assert.ok(!phone.tasks.some(t => t.title === 'Bread'))

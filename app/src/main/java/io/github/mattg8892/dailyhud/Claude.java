@@ -171,8 +171,19 @@ final class Claude {
                     if (p != null && "tool_use".equals(p.optString("type"))) calls.add(p);
                 }
                 // These go straight back to the glasses to be approved with a press. Nothing happens here.
+                // An event and a task for the same thing arrive as two calls: that is one offer, for both.
+                boolean event = false;
+                boolean task = false;
                 for (JSONObject c : calls) {
-                    JSONObject offer = offer(c, tasks, clock);
+                    event |= "add_event".equals(c.optString("name"));
+                    task |= "add_task".equals(c.optString("name"));
+                }
+                for (JSONObject c : calls) {
+                    if (event && task) {
+                        if (!"add_event".equals(c.optString("name"))) continue;
+                        if (c.optJSONObject("input") != null) c.getJSONObject("input").put("also_task", true);
+                    }
+                    JSONObject offer = offer(c, tasks, clock, canEvent);
                     if (offer != null) return offer;
                 }
                 // Any other tool call is unexpected: answer in words instead.
@@ -193,7 +204,7 @@ final class Claude {
     }
 
     /** What the glasses should offer for a tool call, or null when it is not one of ours. */
-    private static JSONObject offer(JSONObject call, List<Tasks.Row> tasks, LocalDateTime now) throws JSONException {
+    private static JSONObject offer(JSONObject call, List<Tasks.Row> tasks, LocalDateTime now, boolean canEvent) throws JSONException {
         JSONObject input = call.optJSONObject("input");
         if (input == null) input = new JSONObject();
         String to = cut(input.optString("to", "").trim(), 60);
@@ -216,8 +227,12 @@ final class Claude {
                         if (When.past(due, now)) return yes(PAST);
                     }
                     boolean urgent = input.optBoolean("urgent", false);
-                    String say = describe(title, due, urgent, now);
-                    return yes("Add to your tasks: " + say).put("action", new JSONObject().put("kind", "add").put("to", title)
+                    // A set clock time belongs on the calendar, whatever it was called.
+                    if (When.timed(due) && canEvent) {
+                        return offer(new JSONObject().put("name", "add_event").put("input", new JSONObject().put("title", title).put("start", due)), tasks, now, true);
+                    }
+                    String say = describe(title, due, urgent, now) + (When.timed(due) ? "\nCalendar is off in Setup, so this is a task." : "");
+                    return yes("Add to your tasks: " + flat(say)).put("action", new JSONObject().put("kind", "add").put("to", title)
                             .put("due", due).put("urgent", urgent).put("say", say));
                 }
             case "add_event": {
@@ -301,7 +316,7 @@ final class Claude {
                 "To add a task, call add_task. To check one off, call mark_done. To make an open task urgent, or move its date, call change_task. "
                         + "If they say urgent, important or high priority, pass urgent as true.",
                 canEvent ? "Something at a set clock time goes on the calendar: call add_event. If they say both, or ask for it on their list too, set also_task. "
-                        + "If it has no clock time, or they call it a task or a reminder, call add_task instead, with the day as due if they gave one. Do not ask whether they want a task or an event."
+                        + "This holds even if they call it a task or a reminder. Without a clock time, call add_task, with the day as due if they gave one. Do not ask whether they want a task or an event."
                         : "You cannot put events on their calendar until they allow it in DailyHUD's Setup on the phone; say so if they ask for the calendar. Otherwise call add_task, with the date and time as due.",
                 "If they say something like Saturday at 8 and the morning or evening is not obvious, ask. Haircuts and appointments at 8 are in the morning.",
                 "Texts, replies, calls, events and every change to a task are only offered to them: they confirm each with a press, so never say it has been sent, added, changed or done.",

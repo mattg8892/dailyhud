@@ -20,6 +20,19 @@ public class ReplyListenerService extends NotificationListenerService {
         }
     }
 
+    /** Apps that have a notification up right now. */
+    static java.util.Set<String> showing() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        ReplyListenerService service = instance;
+        try {
+            StatusBarNotification[] active = service == null ? null : service.getActiveNotifications();
+            if (active != null) for (StatusBarNotification sbn : active) out.add(sbn.getPackageName());
+        } catch (RuntimeException ignored) {
+            // Access was turned off meanwhile.
+        }
+        return out;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -56,6 +69,7 @@ public class ReplyListenerService extends NotificationListenerService {
     public void onNotificationPosted(StatusBarNotification sbn) {
         MsgStore.put(this, sbn);
         CallWatch.onPosted(sbn);
+        if (AlertApps.take(this, sbn)) Bridge.changed();
         if (isCall(sbn)) Bridge.changed();   // texts signal for themselves; this covers a ringing call
     }
 
@@ -77,6 +91,7 @@ public class ReplyListenerService extends NotificationListenerService {
             boolean mine = reason == REASON_LISTENER_CANCEL || reason == REASON_LISTENER_CANCEL_ALL;
             if (mine) MsgStore.markGone(sbn.getKey());
             else MsgStore.forget(sbn.getKey());
+            if (Alerts.removed(sbn.getKey())) Bridge.changed();
         }
         CallWatch.onRemoved(sbn);
         if (isCall(sbn)) Bridge.changed();

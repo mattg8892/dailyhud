@@ -29,6 +29,7 @@ import java.util.concurrent.Executors;
  *   {"t": key, "op": "reply", "key": messageKey, "text": "..."}
  *   {"t": key, "op": "ignore", "key": messageKey}
  *   {"t": key, "op": "hub"}                      texts, calls, battery, tasks, calendar
+ *   {"t": key, "op": "alertDone", "id": alertId}   shown or closed on the glasses
  *   {"t": key, "op": "taskDone", "id": taskId}
  *   {"t": key, "op": "taskAdd", "title": "...", "due": "" | "2027-01-02" | "2027-01-02T08:00", "urgent": false}
  *   {"t": key, "op": "taskChange", "id": taskId, "due": "...", "urgent": true | false}
@@ -227,8 +228,14 @@ final class Bridge {
                         .put("canText", People.canText(app)).put("canCall", People.canCall(app)).put("list", people));
                 out.put("calendar", new JSONObject().put("allowed", PhoneInfo.canReadCalendar(app))
                         .put("today", new JSONArray(PhoneInfo.events(app, 0))).put("tomorrow", new JSONArray(PhoneInfo.events(app, 1))));
+                JSONArray alerts = new JSONArray();
+                for (Alerts.Alert a : Alerts.list(System.currentTimeMillis())) alerts.put(new JSONObject().put("id", a.id).put("app", a.app).put("text", a.text));
+                out.put("alerts", alerts);
                 return out;
             }
+            case "alertDone":
+                Alerts.done(in.optString("id", ""));
+                return out.put("ok", true);
             case "text": {
                 String failed = People.text(app, in.optString("id", ""), in.optString("text", ""));
                 if (failed == null) return out.put("ok", true);

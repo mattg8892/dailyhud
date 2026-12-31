@@ -256,7 +256,7 @@ final class MsgStore {
     }
 
     /** Text messages only: the phone's default texting app. Email and other apps are ignored. */
-    private static boolean isTextApp(Context context, String pkg) {
+    static boolean isTextApp(Context context, String pkg) {
         if (pkg == null) return false;
         String smsApp = null;
         try {
@@ -326,7 +326,7 @@ final class MsgStore {
         return fallback;
     }
 
-    private static String appLabel(Context context, String pkg) {
+    static String appLabel(Context context, String pkg) {
         try {
             PackageManager pm = context.getPackageManager();
             return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();

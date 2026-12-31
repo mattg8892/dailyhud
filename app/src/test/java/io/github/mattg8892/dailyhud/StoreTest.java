@@ -96,6 +96,31 @@ public class StoreTest {
         assertNotNull(Tasks.change(id, "", false));
     }
 
+    @Test public void alertsPopUpOnceEach() {
+        Alerts.clear();
+        assertTrue(Alerts.put("k1", "Claude", "Claude", "Your answer is ready", 1000));
+        assertEquals("Your answer is ready", Alerts.list(1000).get(0).text);
+        assertFalse("the same thing posted again", Alerts.put("k1", "Claude", "Claude", "Your answer is  ready", 1500));
+        assertTrue(Alerts.put("k1", "Claude", "Trip plan", "Here is the plan", 2000));
+        assertEquals(1, Alerts.list(2000).size());
+        assertEquals("Trip plan: Here is the plan", Alerts.list(2000).get(0).text);
+        Alerts.done(Alerts.list(2000).get(0).id);
+        assertTrue(Alerts.list(2000).isEmpty());
+        assertFalse("closed, then posted again unchanged", Alerts.put("k1", "Claude", "Trip plan", "Here is the plan", 2500));
+        assertFalse(Alerts.put("k2", "Claude", "", " ", 2500));
+        for (int i = 0; i < 6; i++) Alerts.put("m" + i, "Mail", "", "mail " + i, 3000 + i);
+        assertEquals("[mail 3, mail 4, mail 5]", texts(4000));
+        assertTrue(Alerts.removed("m4"));
+        assertEquals("[mail 3, mail 5]", texts(4000));
+        assertTrue(Alerts.list(3000 + Alerts.KEEP_MS + 100).isEmpty());
+    }
+
+    private static String texts(long now) {
+        List<String> out = new java.util.ArrayList<>();
+        for (Alerts.Alert a : Alerts.list(now)) out.add(a.text);
+        return out.toString();
+    }
+
     @Test public void damagedNotesAreLeftAlone() throws Exception {
         Disk.write(new File(dir, "notes.json"), "{oops");
         reopen();

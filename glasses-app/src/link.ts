@@ -106,6 +106,13 @@ export interface Task {
 }
 
 /** Everything the phone app knows that the glasses show. */
+/** A notification from another app, waiting to pop up. */
+export interface Alert {
+  id: string
+  app: string
+  text: string
+}
+
 export interface Hub {
   access: boolean
   messages: Message[]
@@ -116,6 +123,8 @@ export interface Hub {
   calendar: { allowed: boolean; today?: string[]; tomorrow?: string[] }
   /** Quick contacts: the phone's Favorites. Only names and ids come here, never numbers. */
   people: { allowed: boolean; canText: boolean; canCall: boolean; list: Person[] }
+  /** Notifications from other apps picked on the phone, oldest first. */
+  alerts?: Alert[]
   /** False when the phone app is an older version that only knows about texts. */
   full: boolean
 }
@@ -224,6 +233,7 @@ export async function hub(): Promise<Hub> {
     today: reply.today ?? NOTHING.today,
     calendar: reply.calendar ?? NOTHING.calendar,
     people: reply.people ?? NOTHING.people,
+    alerts: reply.alerts ?? [],
     full: true,
   }
 }
@@ -314,6 +324,11 @@ export async function sendReply(messageKey: string, text: string): Promise<void>
 }
 
 /** Takes the message off the glasses list. It stays unread on the phone. */
+/** A notification was shown to its end or closed: the phone app stops offering it. It stays on the phone. */
+export async function alertDone(id: string): Promise<void> {
+  await call({ op: 'alertDone', id })
+}
+
 export async function ignoreMessage(messageKey: string): Promise<void> {
   const reply = await call({ op: 'ignore', key: messageKey })
   if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not ignore')

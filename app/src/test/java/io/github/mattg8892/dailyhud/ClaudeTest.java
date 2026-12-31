@@ -129,6 +129,23 @@ public class ClaudeTest {
         assertTrue(f.sent.get(0).getString("system").contains("until they allow it"));
     }
 
+    @Test public void aTimedTaskGoesOnTheCalendar() throws Exception {
+        JSONObject in = new JSONObject().put("title", "Cuts by Chief").put("due", "2027-01-02T08:00");
+        assertEquals("event", act("add_task", in, tasks()).getJSONObject("action").getString("kind"));
+        JSONObject x = Claude.ask(new Fake().say(200, use("add_task", in)), at("x").put("canEvent", false), tasks()).getJSONObject("action");
+        assertEquals("add", x.getString("kind"));
+        assertTrue(x.getString("say").contains("Calendar is off in Setup"));
+    }
+
+    @Test public void twoCallsMeanBoth() throws Exception {
+        JSONArray content = new JSONArray()
+                .put(new JSONObject().put("type", "tool_use").put("id", "1").put("name", "add_task").put("input", new JSONObject().put("title", "Haircut").put("due", "2027-01-02T08:00")))
+                .put(new JSONObject().put("type", "tool_use").put("id", "2").put("name", "add_event").put("input", new JSONObject().put("title", "Haircut").put("start", "2027-01-02T08:00")));
+        JSONObject x = Claude.ask(new Fake().say(200, new JSONObject().put("stop_reason", "tool_use").put("content", content).toString()), at("x"), tasks()).getJSONObject("action");
+        assertEquals("event", x.getString("kind"));
+        assertTrue(x.getBoolean("both"));
+    }
+
     @Test public void urgentAndDatedTasks() throws Exception {
         JSONObject x = act("add_task", new JSONObject().put("title", "Pay rent").put("due", "2027-01-01").put("urgent", true), tasks()).getJSONObject("action");
         assertEquals("Pay rent (urgent, due tomorrow)", x.getString("say"));

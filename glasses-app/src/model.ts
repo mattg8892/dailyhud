@@ -1,7 +1,7 @@
 // Shared state and actions. The glasses and phone screens both read from here.
 import { navigationController, scrollController, speechRecognition, state, storage, Toast, type ScrollController, type State } from 'rapp'
 import { startRecording, type Recording } from './recorder'
-import { askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, type Draft, type Hub, type Message, type Task } from './link'
+import { alertDone, askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, type Draft, type Hub, type Message, type Task } from './link'
 
 export const CANNED = [
   'Yes',
@@ -13,7 +13,7 @@ export const CANNED = [
   'Thanks',
 ]
 
-export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'tasks' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'card'
+export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'tasks' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'card' | 'alert'
 // The app opens small: 'home' is the clock in the corner. A press opens 'dash', the dashboard,
 // and its buttons lead to the cards: texts, today's tasks, the calendar.
 export const nav = navigationController({ initialRoute: 'home' })
@@ -87,7 +87,7 @@ export const confirmText = state('')
 export const GREEN = 0x44ff66
 export const BLACK = 0x000000
 const COUNT: Record<Route, number> = {
-  home: 1, dash: 7, inbox: 5, reply: 3, dictate: 3, confirm: 2, tasks: 4, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, card: 2,
+  home: 1, dash: 7, inbox: 5, reply: 3, dictate: 3, confirm: 2, tasks: 4, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, card: 2, alert: 1,
 }
 
 function ringSet(n: number): State<number>[] {
@@ -99,7 +99,7 @@ function ringSet(n: number): State<number>[] {
 /** Outline color of each button, by screen. Green on the highlighted one. */
 export const rings: Record<Route, State<number>[]> = {
   people: ringSet(4), offer: ringSet(3),
-  card: ringSet(2), home: ringSet(1), dash: ringSet(7), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
+  card: ringSet(2), alert: ringSet(1), home: ringSet(1), dash: ringSet(7), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
   confirm: ringSet(2), tasks: ringSet(4), calendar: ringSet(1), call: ringSet(3), answer: ringSet(3),
 }
 /** True when the glasses' built-in focus drives the buttons instead of this app's highlight. */
@@ -126,7 +126,7 @@ export function enter(start = 0): void {
 }
 
 export function moveHighlight(step: 1 | -1): void {
-  if (route() === 'card') holdCard()
+  if (onCard()) holdCard()
   awake()
   const n = COUNT[route()]
   selected = (selected + step + n) % n
@@ -135,6 +135,7 @@ export function moveHighlight(step: 1 | -1): void {
 
 const ACTIONS: Record<Route, Array<() => void>> = {
   home: [() => openDash()],
+  alert: [() => closeAlert()],
   card: [() => answerCard(), () => { void ignoreCard() }],
   dash: [() => openTexts(), () => openCalendar('today'), () => openCalendar('tomorrow'), () => openAsk(), () => openPeople(), () => openTasks(), () => collapse()],
   // Next is the main button, so a stray press never texts or calls anyone.
@@ -175,7 +176,7 @@ let idle: ReturnType<typeof setTimeout> | undefined
 function awake(): void {
   if (idle) clearTimeout(idle)
   idle = undefined
-  if (route() === 'home' || route() === 'card') return     // the card takes itself down
+  if (route() === 'home' || onCard()) return     // the card takes itself down
   idle = setTimeout(() => {
     // Never shrink mid-sentence, mid-send, or while the phone is ringing.
     if (listening || sending || thinking || transcribing || route() === 'call') awake()
@@ -788,7 +789,7 @@ function watchCall(): void {
     toldCall = id
     return
   }
-  if (here === 'card') dropCard()                 // the text is still there under the bell
+  if (onCard()) dropCard()                        // a text is still there under the bell; a notification comes back after the call
   put(callWho, info.call.who)
   nav.push('call')
   enter()
@@ -896,6 +897,8 @@ function showHome(): void {
 // box, and how to answer. The outline flashes for three seconds, then stays lit. A long text always
 // glides upward smoothly, at the reading speed set on the phone. A press opens the mic to answer.
 //
+// A notification from another app looks the same, with Close as its only choice.
+//
 // It is a screen of its own, not part of the collapsed screen: that one is rebuilt every time the
 // app shrinks back to it, and a moving text area there froze the app.
 
@@ -904,7 +907,9 @@ const CARD_AFTER_MS = 5000       // and this long after a long one has reached i
 const FLASH_MS = 375             // the outline changes this often...
 const FLASHES = 8                // ...this many times, ending lit
 const CARD_HOLD_MS = 10000       // and this long after the crown was last turned
-let card: Message | undefined    // the text on the card right now
+/** What is on the card: a text, or (with an alert id) a notification from another app. */
+interface Shown { key: string; who: string; text: string; alert?: string }
+let card: Shown | undefined      // what is on the card right now
 let leaving = false              // it is only waiting to go away
 let cardTimer: ReturnType<typeof setTimeout> | undefined
 let cardMover: ReturnType<typeof setInterval> | undefined
@@ -915,6 +920,12 @@ export const cardShort = state('')
 export const cardLong = state('')
 export const cardFrame = state(1)
 export const cardScroller: ScrollController = scrollController()
+export const alertScroller: ScrollController = scrollController()
+
+/** True while a text or a notification has the lens. */
+function onCard(): boolean {
+  return route() === 'card' || route() === 'alert'
+}
 
 /** Stops everything the card has running. The screen itself is left as it is. */
 function clearCard(): void {
@@ -933,7 +944,7 @@ function leaveIn(ms: number): void {
   if (cardTimer) clearTimeout(cardTimer)
   const m = card
   leaving = true
-  cardTimer = setTimeout(() => { if (card === m && route() === 'card') dropCard() }, ms)
+  cardTimer = setTimeout(() => { if (card === m && onCard()) { if (m?.alert) finishAlert(m.alert); dropCard() } }, ms)
 }
 
 /** The crown was turned: someone is choosing, so the card does not leave under their finger. */
@@ -944,7 +955,7 @@ function holdCard(): void {
 /** Takes the card down: back to the collapsed screen. */
 function dropCard(): void {
   clearCard()
-  if (route() !== 'card') return
+  if (!onCard()) return
   nav.pop()
   enter()
   showHome()
@@ -952,6 +963,7 @@ function dropCard(): void {
 
 /** The glasses' own Back gesture already left the card. */
 export function cardLeft(): void {
+  if (card?.alert) finishAlert(card.alert)
   clearCard()
   showHome()
 }
@@ -962,7 +974,7 @@ export const drawStatus = state('')
 /** For the phone screen: when the card last went up, so a card that never shows can be traced. */
 export const cardStatus = state('New-text card: none shown yet.')
 
-function showCard(m: Message): void {
+function showCard(m: Shown): void {
   clearCard()
   card = m
   const t = new Date()
@@ -972,16 +984,17 @@ function showCard(m: Message): void {
   const still = paginate(text, fit.safe).length <= fit.lines
   // A card already up is taken down first: text areas get their room when the screen is built, and
   // one that was empty then would never show the words put in it now.
-  if (route() === 'card') nav.pop()
+  if (onCard()) nav.pop()
   put(cardWho, clip(m.who, 26))
   put(cardShort, still ? text : '')
   put(cardLong, still ? '' : text)
   put(cardFrame, 1)
-  nav.push('card')
+  nav.push(m.alert ? 'alert' : 'card')
   enter()
-  nudge(() => cardScroller.scrollTo(0))
+  const box = m.alert ? alertScroller : cardScroller
+  nudge(() => box.scrollTo(0))
 
-  const up = (): boolean => card === m && route() === 'card'
+  const up = (): boolean => card === m && onCard()
   let flashes = 0
   flasher = setInterval(() => {
     if (!up() || ++flashes >= FLASHES) {
@@ -1007,12 +1020,12 @@ function showCard(m: Message): void {
       if (!up()) { if (cardMover) clearInterval(cardMover); cardMover = undefined; return }
       if (moved < end) {
         moved += step
-        nudge(() => cardScroller.scrollBy(step))
+        nudge(() => box.scrollBy(step))
         return
       }
       if (cardMover) clearInterval(cardMover)
       cardMover = undefined
-      nudge(() => cardScroller.scrollToEnd({ animated: true }))   // the line estimate may be a little short
+      nudge(() => box.scrollToEnd({ animated: true }))   // the line estimate may be a little short
       leaveIn(Math.max(CARD_AFTER_MS, CARD_MIN_MS - (Date.now() - began)))
     }, TICK_MS)
   }, fit.lines * sec * 1000)
@@ -1050,9 +1063,37 @@ function announce(): void {
   const fresh = known ? messages.filter(m => !known!.has(stamp(m))) : []
   known = now
   // The text on the card was dealt with on the phone: take the card down.
-  if (card && !messages.some(m => m.key === card!.key)) dropCard()
-  if (fresh.length === 0 || (route() !== 'home' && route() !== 'card')) return
+  if (card && !card.alert && !messages.some(m => m.key === card!.key)) dropCard()
+  if (fresh.length === 0 || (route() !== 'home' && !onCard())) return
   showCard(fresh[0])
+}
+
+// ---- Notifications from other apps ------------------------------------------------------
+//
+// The phone app hands over what the picked apps just posted. They wait their turn: one at a time, only
+// from the collapsed screen, and a text or a call always goes first (the notification comes back after).
+
+const finished = new Set<string>()     // shown to the end or closed, in case the phone still lists one
+
+function finishAlert(id: string): void {
+  finished.add(id)
+  void alertDone(id).catch(() => undefined)      // if this is missed, the phone drops it by itself in a while
+}
+
+/** Close: off the glasses, still on the phone. */
+function closeAlert(): void {
+  if (card?.alert) finishAlert(card.alert)
+  dropCard()
+}
+
+function watchAlerts(): void {
+  const alerts = info.alerts ?? []
+  for (const id of finished) if (!alerts.some(a => a.id === id)) finished.delete(id)
+  // Opened or swiped away on the phone: take it down here too.
+  if (card?.alert && !alerts.some(a => a.id === card!.alert)) dropCard()
+  if (route() !== 'home') return
+  const next = alerts.find(a => !finished.has(a.id))
+  if (next) showCard({ key: next.id, who: next.app, text: next.text, alert: next.id })
 }
 
 export async function loadCrownMode(): Promise<void> {
@@ -1451,6 +1492,7 @@ async function refreshOnce(): Promise<void> {
     const steps: Array<() => void> = [
       announce,
       watchCall,
+      watchAlerts,
       () => {
         const here = route()
         if (here === 'dash') showDash()

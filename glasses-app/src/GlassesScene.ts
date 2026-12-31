@@ -1,6 +1,6 @@
 import { Column, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
-  BLACK, GREEN, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
+  BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmText, confirmTitle,
   confirmYes, cornerLine, dashText, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
@@ -120,32 +120,51 @@ function Middle(str: State<string> | string, height: number, fontSize: number, t
   ]).style({ width: 480, height })
 }
 
+// The outlined box of a pop-up. It has two faces, and only one ever holds words: a short text stands
+// still in the middle, a long one is in an area the app moves.
+function CardBox(controller: ScrollController): UI {
+  return Stack({}, [
+    Stack({}, [
+      Stack({}, []).style({ width: FULL, height: FULL, background: BLACK, borderRadius: 11 }),
+    ]).style({ width: FULL, height: FULL, padding: 3, background: GREEN, borderRadius: 14, opacity: cardFrame }),
+    Stack({}, [
+      Text({ str: cardShort, maxLines: cardLines, align: 'center', gravity: 'center' }).style({ width: 456, height: 84, fontSize: cardFont, textColor: GREEN }),
+      Scroll({ axis: 'vertical', controller }, [
+        Text({ str: cardLong, align: 'center', gravity: 'topCenter' }).style({ width: 456, fontSize: cardFont, textColor: GREEN }),
+      ]).style({ width: 456, height: 84, focusable: false }),
+    ]).style({ width: 480, height: 98, padding: { left: 12, top: 7, right: 12, bottom: 7 } }),
+  ]).style({ width: 480, height: 98 })
+}
+
 // A new text: who it is from, the words in an outlined box, and Reply or Ignore. The time line on
 // top stays exactly where it is. Only the outline flashes, so the words can be read from the start.
-// The box has two faces, and only one ever holds words: a short text stands still in the middle, a
-// long one is in an area the app moves.
 function Card(): UI {
   return Column({ align: 'center' }, [
     TopLine(),
     Space(2),
     Middle(cardWho, 40, 32, GREEN),
     Space(2),
-    Stack({}, [
-      Stack({}, [
-        Stack({}, []).style({ width: FULL, height: FULL, background: BLACK, borderRadius: 11 }),
-      ]).style({ width: FULL, height: FULL, padding: 3, background: GREEN, borderRadius: 14, opacity: cardFrame }),
-      Stack({}, [
-        Text({ str: cardShort, maxLines: cardLines, align: 'center', gravity: 'center' }).style({ width: 456, height: 84, fontSize: cardFont, textColor: GREEN }),
-        Scroll({ axis: 'vertical', controller: cardScroller }, [
-          Text({ str: cardLong, align: 'center', gravity: 'topCenter' }).style({ width: 456, fontSize: cardFont, textColor: GREEN }),
-        ]).style({ width: 456, height: 84, focusable: false }),
-      ]).style({ width: 480, height: 98, padding: { left: 12, top: 7, right: 12, bottom: 7 } }),
-    ]).style({ width: 480, height: 98 }),
+    CardBox(cardScroller),
     Space(2),
     Row({ align: 'center', justify: 'center' }, [
       Key('card', 0, 'Reply', 120, 18, 32),
       Space(40),
       Key('card', 1, 'Ignore', 120, 18, 32),
+    ]),
+  ]).style(SCREEN)
+}
+
+// A notification from another app: the same pop-up, with the app's name on top and one choice.
+function AlertCard(): UI {
+  return Column({ align: 'center' }, [
+    TopLine(),
+    Space(2),
+    Middle(cardWho, 40, 32, GREEN),
+    Space(2),
+    CardBox(alertScroller),
+    Space(2),
+    Row({ align: 'center', justify: 'center' }, [
+      Key('alert', 0, 'Close', 120, 18, 32),
     ]),
   ]).style(SCREEN)
 }
@@ -367,6 +386,7 @@ export class GlassesScene extends UIScene {
     return Navigation({ controller: nav }, {
       home: Home,
       card: Card,
+      alert: AlertCard,
       dash: Dash,
       inbox: Inbox,
       tasks: Tasks,
@@ -383,7 +403,7 @@ export class GlassesScene extends UIScene {
       const change = event.data as { operation?: string; reason?: string; from?: { name?: string } }
       if (change?.reason !== 'back') return
       if (change.from?.name === 'dictate') void cancelDictation()
-      if (change.from?.name === 'card') cardLeft()
+      if (change.from?.name === 'card' || change.from?.name === 'alert') cardLeft()
       enter()
     }).style({ width: FULL, height: FULL })
   }

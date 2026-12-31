@@ -35,7 +35,7 @@ final class Setup {
     String signature() {
         return MainActivity.hasAccess(a) + "," + ReplyListenerService.connected + "," + linkLine() + "," + ClaudeKey.isSet(a) + ","
                 + Transcriber.allowed(a) + People.canRead(a) + People.canText(a) + People.canCall(a)
-                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine;
+                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine;
     }
 
     void draw(LinearLayout list) {
@@ -103,9 +103,16 @@ final class Setup {
             if (CalendarAdd.calendars(a).size() > 1) add(c, "Choose a calendar", !CalendarAdd.picked(a), this::pickCalendar);
         }
 
+        java.util.List<String> apps = AlertApps.names(a);
+        c = card("7. Notifications from other apps", !apps.isEmpty(), apps.isEmpty() ? "Pick apps whose notifications should pop up big on the glasses. All are off until you pick them." : "On for: " + String.join(", ", apps) + ".");
+        note(c, "Only what is in the notification can be shown, and some apps only put the first line or two there. Closing one on the glasses leaves it on your phone. "
+                + "These stay between this phone and your glasses and are not sent to Anthropic. To not see each one twice, turn that app off in the RayNeo app's notification settings.");
+        if (access) add(c, "Choose apps", false, () -> AlertApps.choose(a, redraw));
+        else note(c, "Do step 1 first.");
+
         boolean near = PhoneInfo.canReadBluetooth(a);
         int glasses = PhoneInfo.glassesBattery(a);
-        c = card("7. Glasses battery", near, !near ? "Lets DailyHUD look for the glasses' battery level."
+        c = card("8. Glasses battery", near, !near ? "Lets DailyHUD look for the glasses' battery level."
                 : glasses >= 0 ? "Glasses " + glasses + "%." : "Android is not reporting the glasses' battery, so the glasses show the phone's.");
         if (!near && Build.VERSION.SDK_INT >= 31) add(c, "Allow nearby devices", false, () -> ask(Manifest.permission.BLUETOOTH_CONNECT));
 

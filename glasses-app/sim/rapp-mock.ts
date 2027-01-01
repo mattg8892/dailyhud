@@ -58,3 +58,5 @@ export const audioCapture = {
   stopStream: async () => { if (feeding) { clearInterval(feeding); mic.open-- } feeding = undefined; return {} },
 }
 export const fetch = async () => { throw new Error('not simulated') }
+export const shown = { tell: (_: { target: string; visible: boolean }) => { /* nobody listens yet */ } }
+export const appContext = { onSceneVisibilityChanged: (f: (c: { target: string; visible: boolean }) => void) => { shown.tell = f; return () => undefined } }

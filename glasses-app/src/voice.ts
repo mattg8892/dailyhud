@@ -7,6 +7,7 @@
 // to Claude's own question) goes on to Claude; everything else is dropped on the spot.
 import { state, storage } from 'rapp'
 import { aloudAt, collapse, confirmTitle, confirmYes, deaf, flash, hush, micBusy, onEarFinish, run, screen, screenSince, setHands, spoken, type Route } from './model'
+import { mark, plainError } from './blackbox'
 import { liveWords, openEar, QUIET_MS, wordsIn, type Speech, type Words } from './recorder'
 
 export const voiceLabel = state('Voice control: off')
@@ -589,11 +590,13 @@ async function open(): Promise<void> {
         spoken.earClose()
         dim()
         waitUntil = Date.now() + pace.retryMs * Math.min(10, ++fails)
+        mark(`mic lost: ${plainError(why)}`)
         voiceStatus.set(`Voice control: the mic stopped (${why}). Trying again.`)
       },
     })
     if (!on || micBusy() || deaf()) { await shutter(); close = undefined; return }
     close = shutter
+    mark('mic on: voice control')
     spoken.ear(true)
     if (!voiceStatus.get().startsWith('Voice control: listening.')) voiceStatus.set(`Voice control: listening. Say "${wakeName()}".`)
   } catch (error) {
@@ -609,8 +612,11 @@ async function shut(): Promise<void> {
   const c = close
   close = undefined
   dim()
-  if (c) await c()
+  if (c) { mark('mic off: voice control'); await c() }
 }
+
+/** For the crash log. */
+export function micState(): string { return `voice control ${on ? 'on' : 'off'}, its mic ${close ? 'open' : 'closed'}` }
 
 /** Keeps the ear open whenever it should be, and out of the way while something is being dictated. */
 function check(): void {

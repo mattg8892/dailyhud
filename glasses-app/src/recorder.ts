@@ -5,6 +5,7 @@
 // is continuous. It is passed to the phone app piece by piece while you talk (over the on-phone
 // link, not Bluetooth) and transcribed there when you finish. Nothing is stored on the glasses.
 import { audioCapture, type AudioSource } from 'rapp'
+import { mark } from './blackbox'
 import { heardState, livePiece, sendAudio, startTranscribe } from './link'
 
 const CHANNEL = 'microphone.asr'
@@ -150,10 +151,12 @@ export async function startRecording(opened: () => void, note: (line: string) =>
 
   const started = await audioCapture.startStream({ sources: [source], mode: 'independent', onSourceLoss: 'stopAll', delivery: 'binary' })
   note(`recording started (delivery=${started.delivery})`)
+  mark('mic on: dictation')
 
   const stop = async (): Promise<void> => {
     if (stopped) return
     stopped = true
+    mark('mic off: dictation')
     live?.drop()
     for (const off of offs) off()
     closing = (async () => { try { await audioCapture.stopStream() } catch { /* already stopped */ } })()

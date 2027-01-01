@@ -5,6 +5,7 @@ import { dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, te
 import { updateWeather } from './weather'
 import { saveWake, teach, teachLine, toggleVoice, voiceHelp, voiceLabel, voiceStatus, wakeName, wakeText } from './voice'
 import { tripStatus } from './trip'
+import { clearStops, copyable, oops, stopLine, stopText } from './blackbox'
 
 const FULL = Dimension.percent(1.0)
 
@@ -43,6 +44,8 @@ async function keepWake(): Promise<void> {
 
 /** Setup and status. The replying itself happens on the glasses. */
 export class PhoneScene extends UIScene {
+  protected override onError(error: Error): void { oops('phone page', error) }
+
   protected override buildContent(): UI {
     return Scroll({ axis: 'vertical' }, [
       Column({}, [
@@ -62,6 +65,16 @@ export class PhoneScene extends UIScene {
         Action('Paste link key', 'primary', () => { void pasteKey() }),
         Space(8),
         Action('Check the link', 'secondary', () => { void refresh() }),
+        Space(20),
+        Text({ str: 'Crash log' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Text({ str: stopLine }).style({ width: FULL, fontSize: 15 }),
+        Space(8),
+        Action('Copy crash log', 'secondary', () => {
+          void clipboard.write(copyable()).then(() => Toast.show('Crash log copied')).catch(() => Toast.show('Could not copy'))
+        }),
+        Space(4),
+        Text({ str: 'Each time DailyHUD stops, this shows how, the next time it starts. That includes when you close it yourself. It holds only the app\'s own steps, never your texts, questions, contacts or places, and stays on this phone. The last 5 are kept; the full record is at the bottom of this page.' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'On the glasses now' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
         Space(6),
@@ -204,6 +217,12 @@ export class PhoneScene extends UIScene {
         Text({ str: keysSeen }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(8),
         Action('Crown not moving the highlight? Switch mode', 'secondary', () => { void toggleCrownMode() }),
+        Space(20),
+        Text({ str: 'Crash log, in full' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Text({ str: stopText }).style({ width: FULL, fontSize: 12, textColor: 0xa0a0a0 }),
+        Space(8),
+        Action('Clear crash log', 'secondary', () => { void clearStops().then(() => Toast.show('Crash log cleared')).catch(() => undefined) }),
         Space(24),
       ]).theme({ textColor: 0xe6e6e6 }).style({ width: FULL, padding: 16 }),
     ]).style({ width: FULL, height: FULL, background: 0x000000 })

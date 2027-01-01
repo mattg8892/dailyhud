@@ -4,6 +4,7 @@ import { roughPlace } from './weather'
 import { hushAloud, sayAloud } from './link'
 import { earLevel, startRecording, type Recording } from './recorder'
 import { alertDone, askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, navStart, type Place, type Draft, type Hub, type Message, type Task } from './link'
+import { mark, oops } from './blackbox'
 import { distanceText, endTrip, guide, onGuide, places, setTrip, tripName } from './trip'
 
 export const CANNED = [
@@ -233,6 +234,7 @@ function paint(): void {
 
 /** Call after any change of screen: the highlight starts on the first (main) button. */
 export function enter(start = 0): void {
+  mark(`screen: ${route()}`)
   screenAt = Date.now()
   selected = start
   mainButton = start
@@ -1781,6 +1783,7 @@ async function refreshOnce(): Promise<void> {
   try {
     const result = await hub()
     info = result
+    if (misses >= 3) mark('phone app answers again')
     misses = 0
     setTrip(result.trip)
     messages = result.messages.filter(m => answered.get(m.key) !== stampOf(m))
@@ -1817,7 +1820,7 @@ async function refreshOnce(): Promise<void> {
     ]
     let trouble = ''
     for (const step of steps) {
-      try { step() } catch (error) { trouble = String((error as Error)?.message ?? error) }
+      try { step() } catch (error) { oops('screen update', error); trouble = String((error as Error)?.message ?? error) }
     }
     put(drawStatus, trouble ? `Screen update problem: ${clip(trouble, 80)}` : '')
   } catch (error) {
@@ -1825,6 +1828,7 @@ async function refreshOnce(): Promise<void> {
     put(linkStatus, why)
     // One slow or dropped check is normal. Only call it a problem after three in a row.
     if (++misses < 3) return
+    if (misses === 3) mark('phone app does not answer')
     messages = []
     info.nav = undefined
     clearPaging()
@@ -2572,6 +2576,7 @@ async function endRecording(): Promise<void> {
 }
 
 async function startDictation(): Promise<void> {
+  mark('dictation starts')
   earUp = false
   hush()
   wire()
@@ -2847,7 +2852,13 @@ function pause(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/** For the crash log: where things stand, in the app's own words. */
+export function standing(): string {
+  return `screen ${route()}, ${listening ? 'dictating, ' : ''}${thinking ? 'waiting for Claude, ' : ''}${aloud && !aloudEnd ? 'reading aloud, ' : ''}directions ${tripName() ? 'on' : 'off'}, phone app ${misses >= 3 ? 'not answering' : 'linked'}`
+}
+
 async function submitAsk(question: string): Promise<void> {
+  mark('question sent')
   hush()
   const before = answerUnder && talking && !thinking ? ansFull : ''
   const my = ++askRun
@@ -2904,6 +2915,7 @@ async function submitAsk(question: string): Promise<void> {
     }
   }
   thinking = false
+  mark(title === 'Claude' ? 'answer came' : 'no answer came')
   if (title === 'Claude' && text === '[not for me]') {
     // Claude could tell it was said to someone else: back to what was on screen, without a word.
     screenAt = Date.now()

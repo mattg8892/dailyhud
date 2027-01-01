@@ -8,13 +8,14 @@ import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pv
 import { noteKey } from './crown'
 import { hint, hintOn, pressed } from './model'
 import { micDot } from './voice'
+import { mark, oops } from './blackbox'
 
 const FULL = Dimension.percent(1.0)
 
 /** A button pressed through the glasses' own focus. */
 function tap(screen: Route, i: number): void {
   pressed()
-  run(screen, i)
+  try { run(screen, i) } catch (error) { oops('button', error) }
 }
 const DIM = 0x2ea646          // a dimmer green, for what matters less
 
@@ -569,12 +570,19 @@ export class GlassesScene extends UIScene {
   // a press runs the highlighted button, a turn moves the highlight.
   // In built-in focus mode only a press with nothing focused lands here; it runs the main button.
   protected override onInputEvent(event: InputEvent): void {
+    try { this.key(event) } catch (error) { oops('crown', error) }
+  }
+
+  protected override onError(error: Error): void { oops('glasses screen', error) }
+
+  private key(event: InputEvent): void {
     if (!(event instanceof KeyEvent)) return
     const now = Date.now()
     const step = noteKey(event.code)
     if (step === 0) {                                  // the press
       if (event.repeat || now - this.lastPress < 500) return
       this.lastPress = now
+      mark('press')
       press()
       return
     }

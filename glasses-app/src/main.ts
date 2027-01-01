@@ -1,12 +1,19 @@
 import { appContext } from 'rapp'
 import { waitChange } from './link'
 import { GlassesScene } from './GlassesScene'
-import { loadCrownMode, loadDashStyle, loadMic, loadOrb, startOrb, loadBell, loadScroll, loadTextSize, loadTop, nav, refresh, refreshAfterChange, setTemperature, tick, weatherStatus } from './model'
+import { loadCrownMode, loadDashStyle, loadMic, loadOrb, startOrb, standing, loadBell, loadScroll, loadTextSize, loadTop, nav, refresh, refreshAfterChange, setTemperature, tick, weatherStatus } from './model'
 import { watchWeather } from './weather'
-import { loadVoice } from './voice'
+import { loadVoice, micState } from './voice'
+import { beat, guardTimers, oops, startBox } from './blackbox'
 import { PhoneScene } from './PhoneScene'
 
 export async function main(argv: string[]): Promise<void> {
+  guardTimers()
+  await startBox(() => `${standing()}, ${micState()}`)
+  try { await begin() } catch (error) { oops('start', error); throw error }
+}
+
+async function begin(): Promise<void> {
   try { await loadCrownMode() } catch { /* first run: stay in highlight mode */ }
   try { await loadTop() } catch { /* first run: everything on */ }
   try { await loadScroll() } catch { /* first run: 3 seconds per line */ }
@@ -21,6 +28,7 @@ export async function main(argv: string[]): Promise<void> {
     try {
       await appContext.runScene(Scene, { on })
     } catch (error) {
+      oops(`${on} screen`, error)
       console.log(`[dailyhud] ${on} screen failed: ${String((error as Error)?.message ?? error)}`)
     }
   }
@@ -36,6 +44,7 @@ export async function main(argv: string[]): Promise<void> {
     return screen !== 'reply' && screen !== 'dictate' && screen !== 'confirm' && screen !== 'offer'
   }
   setInterval(() => {
+    beat()
     tick()
     if (free()) void refresh()
   }, 2000)

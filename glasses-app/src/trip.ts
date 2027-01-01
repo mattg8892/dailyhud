@@ -2,6 +2,7 @@
 //
 // The phone app holds the trip and fetches places and routes. This side knows where the car is.
 import { location, state } from 'rapp'
+import { mark, plainError } from './blackbox'
 import { explain, LinkError, navFind, navRoute, navStop, type Place, type Trip } from './link'
 
 // ---- Sums on the ground, in meters -----------------------------------------------------------
@@ -127,6 +128,7 @@ export function setTrip(next: Trip | undefined): void {
   if (next?.id === trip?.id && next?.name === trip?.name && next?.lat === trip?.lat) return
   clear()
   trip = next
+  mark(next ? 'directions start' : 'directions end')
   if (!next) { show(); return }
   say('', 'Finding you…')
   void watch(run)
@@ -171,6 +173,7 @@ async function watch(mine: number): Promise<void> {
     }
   } catch (e) {
     if (mine !== run) return
+    mark(`no location: ${plainError(e)}`)
     lost(reason(e))
     // Allowed a moment later, or the phone was busy: try again.
     setTimeout(() => { if (mine === run) void watch(mine) }, timing.again)
@@ -259,6 +262,7 @@ async function route(): Promise<void> {
     const sum: number[] = [0]
     for (let i = 1; i < spots.length; i++) sum.push(sum[i - 1] + apart(spots[i - 1], spots[i]))
     if (spots.length < 2) throw new LinkError('refused', 'No way there was found.')
+    mark('route found')
     way = { spots, far: sum, turns: got.turns, miles: got.miles }
     routeFails = 0
     strays = 0

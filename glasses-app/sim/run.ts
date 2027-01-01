@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { gps, scrolls, store, toasts, mic } from './rapp-mock'
+import { gps, scrolls, shown, store, toasts, mic } from './rapp-mock'
+import * as box from '../src/blackbox'
 import { phone, server, changed, KEY } from './phone'
 import * as model from '../src/model'
 import { setKey, waitChange } from '../src/link'
@@ -429,9 +430,25 @@ const tests: Array<[string, () => Promise<void>]> = [
     phone.hearFail = 'on-device recognizer: not on this phone'; await wait(400); mic.talk(700); await until('told', () => /by itself yet/.test(voice.voiceStatus.get())); await until('shut', () => mic.open === 0); phone.hearFail = ''
     await voice.setVoice(true); await until('ear', () => mic.open === 1); await wait(400); phone.heard = 'Hey Claude turn off voice control'; mic.talk(900); await until('off', () => voice.voiceLabel.get() === 'Voice control: off'); await until('shut', () => mic.open === 0); assert.equal(store.get('voice'), false); mic.auto = true
   }],
+  ['crash log: says how the last run ended, and holds nothing private', async () => {
+    assert.equal(box.VERSION, JSON.parse(fs.readFileSync('manifest.json', 'utf8')).version.split('+')[0])
+    const now = () => JSON.parse(String(store.get('box'))) as any; await wait(400); const all = JSON.stringify(now()); assert.ok(now().steps.length > 20 && now().steps.length <= 60); assert.match(all, /screen: home/); assert.match(all, /mic on: voice control|mic on: dictation/); assert.match(now().now, /^screen home, directions off, phone app linked, voice control off, its mic closed$/)
+    for (const word of ['Ann', 'Sam', 'Menards', 'Oak', 'dentist', 'weather', 'Springfield', 'Jarvis', KEY]) assert.ok(!all.toLowerCase().includes(word.toLowerCase()), word)
+    const again = () => box.startBox(() => `${m.standing()}, ${voice.micState()}`)
+    // Cut off in the middle of things.
+    await again(); assert.match(box.stopLine.get(), /^Stopped \d+\/\d+ between .* after \d+ (seconds|minutes)\. Started again .*\nNo error was seen\./); assert.match(box.copyable(), /screen: home/)
+    // The glasses went first.
+    shown.tell({ target: 'glasses', visible: false }); await wait(50); assert.match(JSON.stringify(now()), /glasses screen gone/, 'written at once'); await again(); assert.match(box.stopLine.get(), /glasses screen went away first/)
+    // An error in a timer: written down, with nothing private in it, and the app goes on.
+    const real = [globalThis.setTimeout, globalThis.setInterval]; box.guardTimers(); let went = false; setTimeout(() => { throw new TypeError('cannot read "Ann: see you at 5" of 41.8812345') }, 5); setTimeout(() => { went = true }, 20); await wait(500); globalThis.setTimeout = real[0]; globalThis.setInterval = real[1]; assert.ok(went)
+    assert.match(now().error, /^timer: TypeError: cannot read "…" of #/); assert.ok(!/Ann|41\.88/.test(JSON.stringify(now()))); await again(); assert.match(box.stopLine.get(), /DailyHUD had an error just before \(timer: TypeError/)
+    for (let i = 0; i < 6; i++) await again(); assert.equal((JSON.parse(String(store.get('boxes'))) as string[]).length, 5); await box.clearStops(); assert.equal(box.stopLine.get(), 'No stops recorded yet.')
+    store.set('box', '{broken'); await again(); assert.equal(box.stopLine.get(), 'No stops recorded yet.'); box.beat(); const old = Date.now; Date.now = () => old() + 60000; box.beat(); Date.now = old; await wait(400); assert.match(JSON.stringify(now()), /stood still for 60 seconds/)
+  }],
   ['the mic is never left open', async () => { await wait(300); assert.equal(mic.open, 0) }],
 ]
 server.listen(38927, '127.0.0.1', async () => {
+  await box.startBox(() => `${m.standing()}, ${voice.micState()}`)
   m.tick(); m.enter(); let bad = 0
   for (const [name, run] of tests) {
     if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) continue

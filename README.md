@@ -40,6 +40,8 @@ What leaves the phone:
 | OpenFreeMap | The Go map is open | Which squares of map to load, for the area you are looking at |
 | GitHub | About once a day, when you open the phone app | A request for the latest version number |
 
+The glasses app keeps a short crash log on the phone: its own steps (which screen, mic on or off, errors), never your words, contacts or places. It is not sent anywhere; you can copy or clear it on the DailyHUD page in the RayNeo app.
+
 With voice control on, the glasses' microphone stays open, except while Claude is answering. What it hears is turned into words by the recognizer on the phone itself, never an online one, and then dropped. Only what follows the wake words is sent to Anthropic, and then what is said until that conversation ends (with "that is all", or after a minute and a half of quiet).
 
 Other speech is turned into words by your phone's own speech recognizer, which may use its maker's service. Texts and calls go through your phone and carrier as usual.

@@ -99,6 +99,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        Speak.keepAllowed(this);
         up = true;
         Bridge.start(this);
         MsgStore.setListener(this::refresh);

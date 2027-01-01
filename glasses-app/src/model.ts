@@ -1,6 +1,7 @@
 // Shared state and actions. The glasses and phone screens both read from here.
 import { navigationController, scrollController, speechRecognition, state, storage, Toast, type ScrollController, type State } from 'rapp'
 import { roughPlace } from './weather'
+import { hushAloud, sayAloud } from './link'
 import { earLevel, startRecording, type Recording } from './recorder'
 import { alertDone, askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, navStart, type Place, type Draft, type Hub, type Message, type Task } from './link'
 import { distanceText, endTrip, guide, onGuide, places, setSeen, setTrip, tripName } from './trip'
@@ -47,12 +48,44 @@ async function popUp(message: Promise<string>): Promise<void> { Toast.show(await
 
 /** Call at every crown press or tap, first thing. */
 export function pressed(): void {
+  hush()
   ready = []
   for (let i = 0; i < 3; i++) {
     const message = new Promise<string>(resolve => { ready.push(resolve) })
     popUp(message).catch(() => undefined)
   }
 }
+
+// ---- Talking back ---------------------------------------------------------------------
+//
+// The phone reads answers aloud when that is on there and headphones are connected; otherwise it says nothing
+// and answers at once. What is being said is kept here so the mic does not take it for the user speaking.
+
+let aloud = ''
+let aloudRun = 0
+let aloudEnd = 0
+function say(text: string): void {
+  const mine = ++aloudRun
+  aloud = text
+  aloudEnd = 0
+  sayAloud(text).then(spoken => {
+    if (mine !== aloudRun) return
+    aloudEnd = spoken ? Date.now() : 0
+    if (!spoken) aloud = ''
+    else if (route() === 'answer' || route() === 'offer') awake()       // the time to answer starts now
+  }).catch(() => { if (mine === aloudRun) { aloud = ''; aloudEnd = 0 } })
+}
+
+/** Stops it at once: someone is talking, or the screen is gone. */
+export function hush(): void {
+  if (!aloud || aloudEnd) return
+  aloudEnd = Date.now()
+  aloudRun++
+  hushAloud().catch(() => undefined)
+}
+
+/** What was being read aloud at this moment, or ''. */
+export function aloudAt(at: number): string { return aloud && (!aloudEnd || at < aloudEnd + 400) ? aloud : '' }
 
 let told = ''                     // the last short message, for a conversation to pick up on
 function tell(message: string): void {
@@ -1063,6 +1096,7 @@ async function actOnCall(action: 'answer' | 'decline'): Promise<void> {
 
 /** Back to the clock in the corner. Texts that are still waiting keep the bell lit. */
 export function collapse(): void {
+  hush()
   talking = false
   earUp = false
   clearCard()
@@ -1901,9 +1935,11 @@ async function confirmGo(): Promise<void> {
   try {
     await onYes()
     if (goesOn) talkOn(`${told || 'Done'}. Anything else?`)
+    else if (told && !told.startsWith('Calling')) say(told)
   } catch (error) {
     put(confirmTitle, title)
     tell(explain(error))
+    say(explain(error))
   } finally {
     sending = false
   }
@@ -1941,6 +1977,7 @@ function talkOn(text: string): void {
   talking = true
   enter()
   showAnswer(TALK_TITLE, text)
+  say(text)
 }
 /** True while the mic is needed for dictating, or a dictation is being worked out. */
 export function micBusy(): boolean { return listening || transcribing || rec !== undefined }
@@ -2021,6 +2058,8 @@ export const spoken = {
     const here = route()
     return { on: talking && !thinking && !sending && (here === 'answer' || here === 'offer'), asked: here === 'answer' && ansFull.includes('?') && !/Anything else\?$/.test(ansFull) }
   },
+  /** The words on screen in a conversation, which are often read out to someone. */
+  shown(): string { return route() === 'answer' ? ansFull : route() === 'offer' ? `${confirmTitle.get()} ${confirmText.get()}` : '' },
   /** Someone is speaking: do not shrink the screen under them. */
   stay(): void { if (route() !== 'home' && !onCard()) awake() },
   /** This yes is the last word: do it, then end the conversation. */
@@ -2497,6 +2536,7 @@ async function endRecording(): Promise<void> {
 
 async function startDictation(): Promise<void> {
   earUp = false
+  hush()
   wire()
   const old = sessionId
   run_++
@@ -2751,6 +2791,8 @@ function pause(ms: number): Promise<void> {
 }
 
 async function submitAsk(question: string): Promise<void> {
+  hush()
+  const before = answerUnder && talking && !thinking ? ansFull : ''
   const my = ++askRun
   thinking = true
   talking = hands
@@ -2805,22 +2847,36 @@ async function submitAsk(question: string): Promise<void> {
     }
   }
   thinking = false
+  if (title === 'Claude' && text === '[not for me]') {
+    // Claude could tell it was said to someone else: back to what was on screen, without a word.
+    screenAt = Date.now()
+    showAnswer(talking ? TALK_TITLE : title, before || 'Go ahead.')
+    awake()
+    return
+  }
   if (title === 'Claude' && !drafted) { lastAnswer = text.replace(/\s+/g, ' ').trim(); lastAnswerAt = Date.now() }
   screenAt = Date.now()                       // words begun before the answer was up are not a reply to it
   showAnswer(talking && title === 'Claude' ? TALK_TITLE : title, text)
   awake()
   // "Text my wife..." comes back as a draft: put it up with Send and Cancel. Cancel returns here.
-  if (drafted && route() === 'answer') offerDraft(drafted)
-  else if (title === 'Claude' && !talking && micMode === 'record' && route() === 'answer' && /\?\s*$/.test(text) && text.length <= 200) {
+  if (drafted && route() === 'answer') {
+    offerDraft(drafted)
+    if (route() === 'offer') say(`${confirmTitle.get()} ${confirmText.get().replace(/\n/g, ', ')}`)
+  } else if (route() === 'answer') say(text)
+  if (drafted) return
+  if (title === 'Claude' && !talking && micMode === 'record' && route() === 'answer' && /\?\s*$/.test(text) && text.length <= 200) {
     // Claude asked something back: after a moment to read it, the mic opens for the answer.
     // The question stays up on the listening screen, so there is no need to wait for it to be
     // read first: waiting only meant the first words were said before the mic was open.
     const readMs = 600
     if (followTimer) clearTimeout(followTimer)
-    followTimer = setTimeout(() => {
+    const open = (): void => {
       followTimer = undefined
-      if (my === askRun && route() === 'answer' && !thinking) openFollowUp(text)
-    }, readMs)
+      if (my !== askRun || route() !== 'answer' || thinking) return
+      if (aloudAt(Date.now())) { followTimer = setTimeout(open, 200); return }      // let the question be read out first
+      openFollowUp(text)
+    }
+    followTimer = setTimeout(open, readMs)
   }
 }
 

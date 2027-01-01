@@ -218,7 +218,7 @@ export interface EarEvents {
   taken(): void
 }
 
-const BEFORE_MS = 400              // kept from before the first loud sound, so a soft "hey" is not cut off
+const BEFORE_MS = 600              // kept from before the first loud sound, so a soft "hey" is not cut off
 const GOING_MS = 2600
 export const QUIET_MS = 750        // this much quiet ends a command
 const LONGEST_MS = 20000
@@ -277,7 +277,7 @@ export async function openEar(on: EarEvents): Promise<() => Promise<void>> {
     const rms = Math.sqrt(sum / n)
     const ms = n / 16
     floor = floor === 0 ? rms : Math.min(rms, floor * (1 + 0.0015 * ms / 2) + ms / 20)
-    const isLoud = rms > Math.max(floor * 3, 260)
+    const isLoud = rms > Math.max(floor * 2.5, 200)
     if (!kept) {
       if (!isLoud) {
         before.push(bytes)
@@ -337,6 +337,8 @@ export async function openEar(on: EarEvents): Promise<() => Promise<void>> {
 export interface Words {
   /** The words so far. */
   text(): string
+  /** What else it may have been. */
+  others(): string[]
   /** Hands over more sound. */
   push(bytes: Uint8Array): void
   /** It is over: the final words. Throws when the phone cannot do this. */
@@ -349,6 +351,7 @@ export function liveWords(expect: string, changed: () => void): Words {
   const id = `l${Date.now().toString(36)}${(counter++).toString(36)}`
   let waiting: Uint8Array[] = []
   let text = ''
+  let others: string[] = []
   let sending: Promise<void> | undefined
   let over = false
   let trouble: unknown
@@ -367,6 +370,7 @@ export function liveWords(expect: string, changed: () => void): Words {
     while (!over && !trouble) {
       try {
         const now = await livePiece(id, gather(), { expect })
+        others = now.others
         heard(now.text)
         if (now.final && !over) { cut = true; return }
       } catch (error) { trouble = error; return }
@@ -375,6 +379,7 @@ export function liveWords(expect: string, changed: () => void): Words {
   }
   return {
     text: () => text,
+    others: () => others,
     push: bytes => { if (over) return; waiting.push(bytes); if (!sending) sending = pump() },
     drop: () => { if (over) return; over = true; void livePiece(id, '', { drop: true, expect }).catch(() => undefined) },
     end: async () => {
@@ -383,6 +388,7 @@ export function liveWords(expect: string, changed: () => void): Words {
       if (trouble) throw trouble
       if (cut) throw new Error('it stopped early')
       const last = await livePiece(id, gather(), { end: true, expect })
+      if (last.others.length) others = last.others
       return last.text || text
     },
   }

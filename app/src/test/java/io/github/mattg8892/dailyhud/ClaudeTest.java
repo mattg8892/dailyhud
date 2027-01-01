@@ -283,4 +283,10 @@ public class ClaudeTest {
         Fake f = new Fake().say(200, text("I've added it.")).say(200, text("I've added it."));
         assertFalse(Claude.ask(f, q("x"), tasks()).has("action"));
     }
+
+    @Test public void wordsForSomeoneElseAreLeftAlone() throws Exception {
+        Fake f = new Fake().say(200, text("[not for me]"));
+        assertEquals("[not for me]", Claude.ask(f, q("so bring a coat"), tasks()).getString("answer"));
+        assertEquals("not taken for a false claim", 1, f.sent.size());
+    }
 }

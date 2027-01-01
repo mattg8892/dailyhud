@@ -3,7 +3,7 @@ import { setKey } from './link'
 import { keysSeen } from './crown'
 import { dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
 import { updateWeather } from './weather'
-import { saveWake, toggleVoice, voiceHelp, voiceLabel, voiceStatus, wakeName, wakeText } from './voice'
+import { saveWake, teach, teachLine, toggleVoice, voiceHelp, voiceLabel, voiceStatus, wakeName, wakeText } from './voice'
 import { mapLabel, toggleMap, tripStatus } from './trip'
 
 const FULL = Dimension.percent(1.0)
@@ -83,6 +83,11 @@ export class PhoneScene extends UIScene {
         Action('Save wake words', 'secondary', () => { void keepWake() }),
         Space(4),
         Text({ str: 'Type anything you like, such as "Hey Jarvis". Two real words work best: your phone has to be able to spell them. Clear the box and save to go back to "Hey Claude".' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
+        Space(10),
+        Action('Teach it my voice', 'secondary', () => teach()),
+        Space(4),
+        Text({ str: teachLine }).style({ width: FULL, fontSize: 13, textColor: 0x02c28d }),
+        Text({ str: 'If the wake words only work some of the time, tap this and say them five times. It remembers how your phone hears them from you.' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(10),
         Text({ str: voiceHelp }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(6),

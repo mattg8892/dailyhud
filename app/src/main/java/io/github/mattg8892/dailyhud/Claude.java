@@ -193,7 +193,7 @@ final class Claude {
             }
             // Saying it is not doing it: if Claude claims to have added or sent something without a tool, nothing would
             // reach the glasses to confirm. It is told so, once.
-            if (!"tool_use".equals(reply.optString("stop_reason")) && CLAIMS.matcher(textOf(reply)).find() && !textOf(reply).endsWith("?")) {
+            if (!"tool_use".equals(reply.optString("stop_reason")) && CLAIMS.matcher(textOf(reply)).find() && !textOf(reply).toLowerCase(Locale.US).contains(NOT_ME) && !textOf(reply).endsWith("?")) {
                 messages.put(new JSONObject().put("role", "assistant").put("content", textOf(reply)));
                 messages.put(new JSONObject().put("role", "user").put("content", "(From the app, not the user: no tool was called, so nothing was shown to them and nothing happened. If they asked for something to be done, call the tool for it now. Otherwise answer them again without saying it was done.)"));
                 reply = send(api, system, messages, tools);
@@ -316,6 +316,7 @@ final class Claude {
         }
     }
 
+    static final String NOT_ME = "not for me";
     private static final Pattern CLAIMS = Pattern.compile("(?i)^\\s*\\[|\\b(?:i've|i have|i just|i'll|i will)\\s+(?:now\\s+|also\\s+|go ahead and\\s+)?(?:add|added|put|schedule|scheduled|create|created|send|sent|text|texted|save|saved|mark|marked|book|booked)\\b"
             + "|^(?:add to your|draft to|reply to|mark complete|change task)\\b[^?]*:");
     private static final String WHEN_AGAIN = "I did not catch the day or time. Say it again with the date.";
@@ -344,6 +345,7 @@ final class Claude {
                 "You are the user's assistant, answering on smart glasses with a tiny green text display.",
                 "Answer in plain text, no markdown, no lists, no emoji. Keep it under 60 words unless they ask for more.",
                 "Lead with the answer. If you are not sure, say so briefly.",
+                "This can be a spoken conversation with the mic open. If the latest words are clearly not for you, because they are reading your answer out to someone or talking with another person, reply with exactly [not for me] and nothing else. When in doubt, answer.",
                 "This can be a spoken conversation. Their words come from speech recognition, so read past small mistakes. End with a question only when you need the answer; never ask whether there is anything else.",
                 "Their local time now: " + now + ".",
                 "Open tasks on their list (" + count + "):",

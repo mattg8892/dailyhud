@@ -6,7 +6,7 @@
 // Whatever is heard is turned into words on the phone itself. Only what follows "Hey Claude" (or an answer
 // to Claude's own question) goes on to Claude; everything else is dropped on the spot.
 import { state, storage } from 'rapp'
-import { confirmTitle, confirmYes, flash, micBusy, onEarFinish, run, screen, screenSince, setHands, spoken, type Route } from './model'
+import { aloudAt, collapse, confirmTitle, confirmYes, flash, hush, micBusy, onEarFinish, run, screen, screenSince, setHands, spoken, type Route } from './model'
 import { liveWords, openEar, QUIET_MS, wordsIn, type Speech, type Words } from './recorder'
 
 export const voiceLabel = state('Voice control: off')
@@ -41,29 +41,62 @@ function apart(a: string, b: string): number {
   return row[b.length]
 }
 
+/** Roughly how a word sounds: consonants only, those that are easily mixed up written alike. "Jarvis" is jrfs. */
+function sound(word: string): string {
+  const w = word.replace(/ph/g, 'f').replace(/ck/g, 'k').replace(/dg/g, 'j').replace(/[cs]h/g, 'x').replace(/c(?=[eiy])/g, 's').replace(/g(?=[eiy])/g, 'j')
+    .replace(/[cq]/g, 'k').replace(/x(?=.)/g, 'x').replace(/z/g, 's').replace(/v/g, 'f')
+  return (w[0] ?? '') + w.slice(1).replace(/[aeiouhwy]/g, '').replace(/(.)\1+/g, '$1')
+}
+
+const HEY = /^(hey|hay|hi|ok|yo|hate|heya)$/
+const plainly = (w: string): string => tidy(w).replace(/\bokay\b/g, 'ok').replace(/ /g, '')
+
+/** Other ways this phone writes the wake words when they are said, learned with "Teach it". */
+let learned: string[] = []
+
 /** The same for wake words of the user's own. A letter or two may differ: names are often spelled another way. */
 function afterCustom(text: string): string | undefined {
   const words = text.trim().split(/[\s,]+/)
-  const plainly = (w: string): string => tidy(w).replace(/\bokay\b/g, 'ok').replace(/ /g, '')
-  const each = custom.split(/[\s,]+/).map(plainly).filter(w => w)
-  const want = each.join('')
-  const slack = want.length >= 9 ? 2 : want.length >= 5 ? 1 : 0
-  const count = each.length
   const plain = words.map(plainly)
-  let from = /^(um|uh|so|and|oh)$/.test(plain[0]) ? 1 : 0
-  const starts = [from]
-  // "Hey" in front of it is fine too.
-  if (/^(hey|hi|ok|okay|yo)$/.test(plain[from] ?? '')) starts.push(++from)
-  let best: { at: number; off: number } | undefined
-  for (const s of starts) {
-    for (let k = Math.max(1, count - 1); k <= count + 1 && s + k <= words.length; k++) {
-      const off = apart(plain.slice(s, s + k).join(''), want)
-      // Word for word, each has to be close by itself: "your glasses" is not "yo glasses".
-      const fits = k === count ? each.every((w, i) => apart(plain[s + i], w) <= (w.length < 3 ? 0 : w.length < 7 ? 1 : 2)) : off <= 1
-      if (fits && off <= slack && (!best || off < best.off)) best = { at: s + k, off }
+  const each = custom.split(/[\s,]+/).map(plainly).filter(w => w)
+  const hey = each.length > 1 && HEY.test(each[0])
+  const name = hey ? each.slice(1) : each
+  const want = name.join('')
+  const slack = want.length >= 9 ? 2 : want.length >= 5 ? 1 : 0
+  const fits = (s: number, k: number, loose: boolean): boolean => {
+    const off = apart(plain.slice(s, s + k).join(''), want)
+    // Word for word, each has to be close by itself: "your glasses" is not "yo glasses".
+    if (off <= slack && (k === name.length ? name.every((w, i) => apart(plain[s + i], w) <= (w.length < 3 ? 0 : w.length < 7 ? 1 : 2)) : off <= 1)) return true
+    // Right after a "hey", something that sounds much like it is it: "hey Travis" for "hey Jarvis".
+    const code = sound(want)
+    return loose && code.length >= 3 && off <= Math.floor(want.length * 0.67) && apart(sound(plain.slice(s, s + k).join('')), code) <= 1
+  }
+  const tail = (at: number): string => words.slice(at).join(' ').replace(/^[\s,.!?]+/, '')
+  const first = /^(um|uh|so|and|oh)$/.test(plain[0]) ? 1 : 0
+  const sizes = [name.length, name.length - 1, name.length + 1].filter(k => k > 0)
+  for (let s = first; s < words.length; s++) {
+    const after = HEY.test(plain[s]) ? s + 1 : undefined
+    for (const k of sizes) {
+      // In the middle of other talk it takes a clear "hey" and the name.
+      if (after !== undefined && after + k <= words.length && fits(after, k, s === first)) return tail(after + k)
+      if (s === first && !hey && s + k <= words.length && fits(s, k, false)) return tail(s + k)
+      // "Yoglasses": run together into one word.
+      if (s === first && hey && k === name.length && apart(plain[s], each.join('')) <= 1 && plain[s].length >= 6) return tail(s + 1)
     }
   }
-  return best && words.slice(best.at).join(' ').replace(/^[\s,.!?]+/, '')
+  return undefined
+}
+
+function afterLearned(text: string): string | undefined {
+  const words = text.trim().split(/[\s,]+/)
+  const plain = words.map(plainly)
+  for (const from of /^(um|uh|so|and|oh)$/.test(plain[0]) ? [0, 1] : [0]) {
+    for (const way of learned) {
+      const n = way.split(' ').length
+      if (plain.slice(from, from + n).join(' ') === way) return words.slice(from + n).join(' ').replace(/^[\s,.!?]+/, '')
+    }
+  }
+  return undefined
 }
 
 /** What is wrong with these as wake words, or '' when they will do. */
@@ -91,6 +124,7 @@ export async function saveWake(text = wakeText.get()): Promise<string> {
     const problem = wakeProblem(words)
     if (problem) return problem
   }
+  if ((usual ? '' : words) !== custom && learned.length) { learned = []; await storage.set('wakeWays', '') }
   custom = usual ? '' : words
   paintWake()
   if (on && close) voiceStatus.set(`Voice control: listening. Say "${wakeName()}".`)
@@ -100,15 +134,67 @@ export async function saveWake(text = wakeText.get()): Promise<string> {
 
 /** What follows the wake words, '' when nothing does, or undefined when they were not said. */
 export function afterWake(text: string): string | undefined {
+  const way = afterLearned(text)
+  if (way !== undefined) return way
   if (custom) return afterCustom(text)
   const t = tidy(text)
   const m = WAKE.exec(t)
+  if (!m) {
+    const late = /\b(?:hey|hay|okay|ok),? (?:claude|claud|cloud)\b[\s,.!?]*(.*)$/i.exec(text)      // in the middle of other talk
+    if (late) return late[1]
+  }
   if (!m) return undefined
   // Cut the same number of words off the original, to keep its spelling and capitals.
   const words = m[0].trim().split(' ').length
   const rest = text.trim().split(/[\s,]+/)
   const joined = /^(hey|hi|ok|okay)[a-z]/i.test(rest[0] ?? '') && !/^(hey|hi|ok|okay)$/i.test(rest[0]) ? 1 : words
   return rest.slice(joined).join(' ').replace(/^[\s,.!?]+/, '')
+}
+
+// ---- Teaching it ------------------------------------------------------------------------------
+
+const LESSONS = 5
+let lesson: { heard: string[]; right: number; stop: ReturnType<typeof setTimeout> } | undefined
+export const teachLine = state('')
+
+/** Listens to the wake words said five times and remembers how this phone writes them down. */
+export function teach(): void {
+  if (!on) { put(teachLine, 'Turn voice control on first.'); return }
+  if (lesson) clearTimeout(lesson.stop)
+  collapse()
+  lesson = { heard: [], right: 0, stop: setTimeout(() => endLesson(), 60000) }
+  prompt()
+}
+
+function prompt(): void {
+  if (!lesson) return
+  const line = `Say "${wakeName()}"  (${lesson.heard.length + 1} of ${LESSONS})`
+  put(teachLine, `${line}. Pause after each one.`)
+  flash(line, 15000)
+}
+
+function learn(text: string): void {
+  if (!lesson) return
+  const way = text.trim().split(/[\s,]+/).map(plainly).filter(w => w).join(' ')
+  if (!way) return
+  lesson.heard.push(way)
+  if (afterWake(text) !== undefined) lesson.right++
+  // Only something short that is not an everyday word or a command may stand in for the wake words.
+  else if (way.split(' ').length <= 4 && !wakeProblem(way)) learned.push(way)
+  if (lesson.heard.length >= LESSONS) endLesson()
+  else prompt()
+}
+
+function endLesson(): void {
+  if (!lesson) return
+  const { heard: all, right } = lesson
+  clearTimeout(lesson.stop)
+  lesson = undefined
+  const now = all.filter(w => afterWake(w) !== undefined).length
+  put(teachLine, all.length === 0 ? 'I did not hear anything. Is voice control on and the glasses connected?'
+    : `I understood ${right} of ${all.length} before, and ${now} of ${all.length} now. This is what your phone heard: ${all.map(w => `"${w}"`).join(', ')}.`)
+  flash(`Learned. ${now} of ${all.length} now.`, 4000)
+  void storage.set('wakeWays', JSON.stringify(learned)).catch(() => undefined)
 }
 
 type Act = () => void
@@ -198,7 +284,7 @@ let waitUntil = 0
 let fails = 0
 let blocked = ''                            // why it cannot work on this phone, until it is switched on again
 let chain: Promise<void> = Promise.resolve()
-export const pace = { checkMs: 300, retryMs: 3000, giveUpMs: 3500, waitMs: 7000 }
+export const pace = { checkMs: 300, retryMs: 3000, giveUpMs: 5000, waitMs: 7000 }
 
 function dim(): void { micDot.set(on && close ? 0.45 : 0) }
 
@@ -292,19 +378,51 @@ interface Take {
   mine: boolean           // meant for this app
   rest: string            // what follows the wake words, so far
   over: boolean
+  cut?: boolean           // only the end of it is being listened to
 }
 let cur: Take | undefined
 let patience: ReturnType<typeof setTimeout> | undefined
 let giveUp: ReturnType<typeof setTimeout> | undefined
 
 /** What was said, less the wake words. Undefined while it is not known to be for us and has to be. */
-function said(t: Take, text = t.words.text()): string | undefined { return t.follow ? text : afterWake(text) }
+function said(t: Take, text = t.words.text()): string | undefined {
+  if (t.follow) return text
+  for (const guess of [text, ...t.words.others()]) { const rest = afterWake(guess); if (rest !== undefined) return rest }
+  return undefined
+}
 
 /** These screens keep their place: what is on them is what is being talked about. */
 function stays(here: Route): boolean { return here === 'card' || here === 'alert' || here === 'call' || here === 'offer' || here === 'confirm' || spoken.talk().on }
 
+const ASKS = /^(?:(?:and|so|but|okay|ok|wait|no) )*(?:what|whats|how|hows|why|when|whens|where|wheres|who|whos|which|is|are|was|do|does|did|can|could|should|will|would|tell|add|text|call|remind|make|change|put|take)\b/
+
+/** How much of this is word for word in that: the share of pairs of neighboring words found in it. */
+function overlap(words: string[], own: string): number {
+  let same = 0
+  for (let i = 0; i + 1 < words.length; i++) if (own.includes(` ${words[i]} ${words[i + 1]} `)) same++
+  return same / Math.max(1, words.length - 1)
+}
+
+/**
+ * Whether these words are only what Claude already said: DailyHUD's own voice leaking from the headphones
+ * into the glasses' mic, or the user reading the answer on screen out to someone. Neither is a question.
+ */
+export function isEcho(text: string, at: number): boolean {
+  const words = tidy(text).split(' ').filter(w => w)
+  const own = ` ${tidy(aloudAt(at))} `
+  if (own.trim()) {
+    if (words.length < 2) return words.length === 0 || own.includes(` ${words[0]} `)
+    if (overlap(words, own) >= 0.6) return true
+  }
+  const shown = ` ${tidy(spoken.shown())} `
+  return words.length >= 3 && shown.trim() !== '' && !ASKS.test(words.join(' ')) && overlap(words, shown) >= 0.6
+}
+
 function changed(t: Take): void {
   if (t.over || !on) return
+  if (lesson) return
+  if (isEcho(t.words.text(), t.s.at)) { if (spoken.talk().on) spoken.talkWords(''); return }
+  if (t.mine || spoken.talk().on || afterWake(t.words.text()) !== undefined) hush()        // talking over it stops it
   const rest = said(t)
   if (t.from !== 'home' && !t.mine && spoken.talk().on) spoken.talkWords(rest ?? t.words.text())
   if (rest === undefined) return
@@ -318,12 +436,14 @@ function changed(t: Take): void {
   spoken.earWords(rest)
 }
 
+const KEEP_BYTES = 16000 * 2 * 1.6          // the last 1.6 seconds: enough for wake words that were being said just then
 const OPEN_END = /(?:^| )(?:and|or|but|so|to|the|a|an|my|for|with|at|on|in|of|from|that|is|are|if|because|about|um|uh|like|then|her|his|our|your)$/
 const MORE_LIKELY = /^(call|text|message|reply|respond|answer|tell|today|tomorrow|tasks?|texts?|yes|no|add|what|open|show)$/
 
 /** A whole command already: nothing to gain by waiting for more. */
 function ready(t: Take): boolean {
   const text = t.words.text()
+  if (lesson || isEcho(text, t.s.at)) return false
   const rest = t.mine ? said(t) : t.from === 'home' ? undefined : text
   if (!rest) return false
   if ((t.from === 'offer' || t.from === 'confirm') && yesTo(rest).yes) return true
@@ -353,9 +473,22 @@ function begin(s: Speech): void {
   cur = t
   t.words.push(s.sound())
   s.more = t.words.push
-  // Talk that is not for us is not listened through: without the wake words early on, it is let go.
   if (giveUp) clearTimeout(giveUp)
-  if (t.from === 'home') giveUp = setTimeout(() => { if (!t.mine && !t.over) letGo(t) }, pace.giveUpMs)
+  if (t.from === 'home') giveUp = setTimeout(() => anew(t), pace.giveUpMs)
+}
+
+/**
+ * Other talk goes on and on, or there is steady noise: what was heard so far is dropped and listening starts
+ * afresh from the last moment, so that the wake words are still caught whenever they come.
+ */
+function anew(t: Take): void {
+  if (t.mine || t.over) return
+  t.words.drop()
+  t.words = liveWords(wakeName(), () => changed(t))
+  t.words.push(t.s.sound().slice(-KEEP_BYTES))
+  t.s.more = t.words.push
+  t.cut = true
+  giveUp = setTimeout(() => anew(t), pace.giveUpMs)
 }
 
 function letGo(t: Take): void {
@@ -379,7 +512,7 @@ function finish(t: Take): void {
       if (text === undefined) text = await t.words.end().catch(async (error: unknown) => {
         // The phone would not do it live: hand it the whole recording instead, the slower way.
         if (/not on this phone|not installed|Allow microphone|Android 13/.test(String((error as Error)?.message ?? error))) throw error
-        return wordsIn(t.s.sound(), wakeName())
+        return t.cut ? '' : wordsIn(t.s.sound(), wakeName())
       })
       fails = 0
     } catch (error) {
@@ -398,7 +531,9 @@ function finish(t: Take): void {
 }
 
 function settle(t: Take, text: string): void {
-  const rest = t.follow ? text : afterWake(text) ?? (t.mine ? t.rest : undefined)
+  if (lesson) { learn(text); return }
+  if (text && isEcho(text, t.s.at)) { if (spoken.talk().on) spoken.talkWords(''); if (spoken.listening() && !cur) wait(); return }
+  const rest = said(t, text) ?? (t.mine ? t.rest : undefined)
   if (rest === undefined) {
     if (text) heard(text, t.s)
     if (spoken.talk().on && screen() === 'answer') spoken.talkWords('')
@@ -485,6 +620,10 @@ export async function setVoice(next: boolean): Promise<void> {
 export async function loadVoice(): Promise<void> {
   const saved = await storage.get('wake')
   if (typeof saved === 'string' && saved && !wakeProblem(saved)) { custom = saved; paintWake() }
+  try {
+    const ways: unknown = JSON.parse(String(await storage.get('wakeWays') || '[]'))
+    if (Array.isArray(ways)) learned = ways.filter((w): w is string => typeof w === 'string').slice(0, 30)
+  } catch { /* none yet */ }
   if ((await storage.get('voice')) === true) await setVoice(true)
 }
 

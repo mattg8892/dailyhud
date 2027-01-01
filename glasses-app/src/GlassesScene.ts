@@ -9,7 +9,7 @@ import { noteKey } from './crown'
 import { hint, hintOn, pressed } from './model'
 import { micDot } from './voice'
 import { drawPlain, drawSheet } from './map'
-import { GLIDE_MS, MARKER, SHEET, WINDOW, ZOOM, mapOn, mapTurn, plainOn, plainPrint, prints, sheetOn, slideX, slideY } from './trip'
+import { GLIDE_MS, MARKER, SHEET, WINDOW, ZOOM, mapOn, plainOn, plainPrint, prints, sheetOn, slideX, slideY, turns } from './trip'
 
 const FULL = Dimension.percent(1.0)
 
@@ -127,9 +127,11 @@ function TopLine(line: State<string> = cornerLine): UI {
 // One sheet of the mini map. It is drawn once; the glasses slide it along by themselves.
 function Sheet(i: 0 | 1): UI {
   return Stack({}, [
-    Custom({ bind: prints[i], draw: ({ canvas, rect, context }) => { if (rect && context.n > 0) drawSheet(canvas, rect, i) } })
-      .style({ width: SHEET, height: SHEET })
-      .animate({ translateX: slideX[i], translateY: slideY[i] }, { duration: GLIDE_MS, easing: 'linear' }),
+    Stack({}, [
+      Custom({ bind: prints[i], draw: ({ canvas, rect, context }) => { if (rect && context.n > 0) drawSheet(canvas, rect, i) } })
+        .style({ width: SHEET, height: SHEET })
+        .animate({ translateX: slideX[i], translateY: slideY[i] }, { duration: GLIDE_MS, easing: 'linear' }),
+    ]).style({ width: SHEET, height: SHEET }).animate({ rotation: turns[i] }, { duration: GLIDE_MS, easing: 'linear' }),
   ]).style({ width: SHEET, height: SHEET }).animate({ opacity: sheetOn[i] }, { duration: 200, easing: 'linear' })
 }
 
@@ -145,7 +147,7 @@ function MiniMap(): UI {
   return Stack({ gravity: 'topStart' }, [
     Stack({}, [
       Stack({}, [
-        Stack({}, [Sheet(0), Sheet(1)]).style({ width: SHEET, height: SHEET }).animate({ rotation: mapTurn }, { duration: GLIDE_MS, easing: 'linear' }),
+        Stack({}, [Sheet(0), Sheet(1)]).style({ width: SHEET, height: SHEET }),
       ]).style({ width: SHEET, height: SHEET, scaleX: ZOOM, scaleY: ZOOM }),
     ]).style({ width: SHEET, height: SHEET, layoutGravity: 'topStart', translateX: MARKER.x - SHEET / 2, translateY: MARKER.y - SHEET / 2 }),
     Custom({ bind: plainPrint, draw: ({ canvas, rect, context }) => { if (rect && context.n > 0) drawPlain(canvas, rect) } })

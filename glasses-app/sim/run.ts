@@ -44,7 +44,8 @@ const at1 = (p: { x: number; y: number; h: number }, v: number, wobble = 0) => {
 /** Where a point on the ground is on the lens, seen from the marker: right and down, in dots. */
 function onLens(p: number[]) {
   const i = trip.sheetOn[0].get() === 1 ? 0 : 1; const at = trip.sheetAt(i)!; const c = xy(at.at); const k = at.scale * trip.ZOOM
-  const x = (p[0] - c[0]) / k + trip.slideX[i].get(), y = -(p[1] - c[1]) / k + trip.slideY[i].get(); const r = trip.mapTurn.get() * Math.PI / 180
+  const b = (-at.base - 90) * Math.PI / 180, u = (p[0] - c[0]) / k, w = -(p[1] - c[1]) / k
+  const x = u * Math.cos(b) - w * Math.sin(b) + trip.slideX[i].get(), y = u * Math.sin(b) + w * Math.cos(b) + trip.slideY[i].get(); const r = trip.turns[i].get() * Math.PI / 180
   return [(x * Math.cos(r) - y * Math.sin(r)) * trip.ZOOM, (x * Math.sin(r) + y * Math.cos(r)) * trip.ZOOM]
 }
 const color = (c: number) => '#' + (c & 0xffffff).toString(16).padStart(6, '0')
@@ -58,7 +59,7 @@ function picture(file: string) {
   const W = trip.WINDOW, K = trip.MARKER; const words = m.navRoad.get()
   fs.mkdirSync('build/sim', { recursive: true })
   fs.writeFileSync(`build/sim/${file}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="440" viewBox="0 0 540 220"><rect width="540" height="220" fill="#000"/>
-<g opacity="${trip.mapOn.get()}"><g transform="translate(${K.x},${K.y}) scale(${trip.ZOOM}) rotate(${trip.mapTurn.get()}) translate(${trip.slideX[i].get()},${trip.slideY[i].get()})">${ink}</g>
+<g opacity="${trip.mapOn.get()}"><g transform="translate(${K.x},${K.y}) scale(${trip.ZOOM}) rotate(${trip.turns[i].get()}) translate(${trip.slideX[i].get()},${trip.slideY[i].get()})">${ink}</g>
 <path fill="#000" d="M0,0H${W.x}V220H0Z M${W.x + W.w},0H540V220H${W.x + W.w}Z M${W.x},0H${W.x + W.w}V${W.y}H${W.x}Z M${W.x},${W.y + W.h}H${W.x + W.w}V220H${W.x}Z"/>${put('map-frame.svg', W.x, W.y, W.w, W.h)}${put('map-me.svg', K.x - 11, K.y - 11, 22, 22)}</g>
 ${m.navArrowOn.get() ? put(m.navArrow.get().slice(1), 16, 6, 48, 48) : ''}<g fill="#44ff66" font-family="sans-serif"><text x="72" y="41" font-size="30">${m.navDistance.get()}</text><text x="16" y="76" font-size="18" fill="#2ea646">${words}</text><text x="270" y="30" font-size="22" text-anchor="middle">${m.homeLine.get()}</text></g></svg>`)
 }
@@ -193,7 +194,7 @@ const tests: Array<[string, () => Promise<void>]> = [
     assert.match(m.homeLine.get(), /^\d+:\d\d [AP]M$/, 'only the clock on top'); assert.equal(m.peek.get(), ''); assert.equal(gps.on, 1); phone.nav = undefined
   }],
   ['directions: a whole drive, the map glides and the car stays on the line', async () => {
-    trip.timing.swapMs = 60; trip.timing.least = 40; const v = 14; const path = drive(road, v); let sheets = 0, front = -1, jump = 0, was: number[] | undefined; let turnWas = trip.mapTurn.get(), most = 0; const seen: string[] = []; const last = path.length - 8
+    trip.timing.swapMs = 60; trip.timing.least = 40; const v = 14; const path = drive(road, v); let sheets = 0, front = -1, jump = 0, was: number[] | undefined; let turnWas = trip.turns.map(t => t.get()), most = 0; const seen: string[] = []; const last = path.length - 8
     for (let n = 0; n < last; n++) {
       gps.push(at1(path[n], v, n % 2 ? 2 : -2)); await wait(45)
       if (!trip.mapOn.get()) continue
@@ -201,7 +202,7 @@ const tests: Array<[string, () => Promise<void>]> = [
       // The marker sits on the route, a little ahead of the last fix, and the way ahead is up.
       const truth = path[Math.min(path.length - 1, n + 1)]; const [ex, ey] = onLens([truth.x, truth.y]); assert.ok(Math.hypot(ex, ey) < 9, `second ${n}: ${ex.toFixed(1)}, ${ey.toFixed(1)} off the marker`)
       const ahead = path[n + 4]; if (ahead.h === path[n].h && truth.h === path[Math.max(0, n - 2)].h) { const [ax, ay] = onLens([ahead.x, ahead.y]); assert.ok(ay < -8 && Math.abs(ax) < 9, `second ${n}: ahead is at ${ax.toFixed(1)}, ${ay.toFixed(1)}`) }
-      most = Math.max(most, Math.abs(trip.mapTurn.get() - turnWas)); turnWas = trip.mapTurn.get()
+      trip.turns.forEach((x, k) => { assert.ok(x.get() > 0 && x.get() < 180, 'the angle never passes 0 or 180'); if (k === f) most = Math.max(most, Math.abs(x.get() - turnWas[k])) }); turnWas = trip.turns.map(x => x.get())
       // Smooth: where the car was a second ago slides down by about the same amount every second.
       if (was && truth.h === 0 && n > 5) { const moved = onLens(was)[1]; jump = Math.max(jump, Math.abs(moved - v / 2.4)) } was = xy(trip.aimAt()!)
       // The window never runs off the sheet.
@@ -212,6 +213,16 @@ const tests: Array<[string, () => Promise<void>]> = [
     assert.deepEqual(seen, ['@nav-right.svg Oak St', '@nav-left.svg Pine Rd', '@nav-end.svg Menards North'])
     assert.ok(jump < 3, `uneven by ${jump.toFixed(1)} dots`); assert.ok(most <= 91, `turned ${most} at once`); assert.ok(sheets >= 3 && sheets < 20, `${sheets} sheets`)
     console.log(`        ${path.length} seconds, ${sheets} sheets, uneven by at most ${jump.toFixed(1)} dots, turned at most ${most.toFixed(0)}° in a second`)
+  }],
+  ['directions: passing north, standing still and creeping never spin the map', async () => {
+    const kept = phone.trip; phone.trip = undefined; await m.refresh(); const old = phone.route; const bend: number[][] = []; for (let i = 0; i <= 60; i++) bend.push([120 * Math.sin(i / 3), i * 25]); bend.push([0, 1700])
+    phone.route = { line: pack(bend), turns: [{ at: bend.length - 1, arrow: 'end', road: '' }] }; const path = drive(bend, 12); gps.at = at1(path[0], 12); phone.trip = { id: 95, name: 'North', ...spot(0, 1700) }; await m.refresh(); gps.push(gps.at); await until('map', () => trip.mapOn.get() === 1)
+    assert.ok(path.some((p, i) => i > 0 && Math.abs(p.h - path[i - 1].h) > 200), 'it does pass north'); let crossings = 0
+    for (let n = 1; n < 70; n++) { const f = trip.sheetOn[0].get() === 1 ? 0 : 1, a = trip.turns[f].get(), b = trip.sheetAt(f)!.base; gps.push(at1(path[n], 12)); await wait(40); if (trip.sheetAt(f)!.base === b) assert.ok(Math.abs(trip.turns[f].get() - a) < 60, `second ${n}: ${a} to ${trip.turns[f].get()}`); if (Math.abs(path[n].h - path[n - 1].h) > 200) crossings++ }
+    assert.ok(crossings >= 2); const f = trip.sheetOn[0].get() === 1 ? 0 : 1; await wait(200)
+    gps.push({ ...at1(path[70], 0) }); await wait(150); const still = trip.turns.map(t => t.get()), g = trip.sheetOn[0].get() === 1 ? 0 : 1; void f
+    for (const h of [10, 200, 95, 310, 0, 170]) { gps.push({ ...at1(path[70], 0.3), headingDegrees: h }); await wait(30); assert.ok(Math.abs(trip.turns[g].get() - still[g]) < 0.01, 'parked: it does not turn') }
+    phone.trip = undefined; await m.refresh(); phone.route = old; phone.trip = kept; gps.at = at1(drive(road, 14)[212], 14); await m.refresh(); gps.push(gps.at); await until('on again', () => trip.mapOn.get() === 1 && m.navRoad.get() === 'Menards North')
   }],
   ['directions: the plain map can stand in', async () => {
     const n = trip.plainPrint.get().n; await trip.toggleMap(); assert.equal(trip.plainOn.get(), 1); assert.deepEqual(trip.sheetOn.map(s => s.get()), [0, 0]); gps.push({ ...gps.at! }); assert.ok(trip.plainPrint.get().n > n + 1)
@@ -297,20 +308,26 @@ const tests: Array<[string, () => Promise<void>]> = [
     phone.up = true; await m.refresh(); assert.equal(m.peek.get(), '')
   }],
   ['voice: what counts as "Hey Claude"', async () => {
-    const yes: Array<[string, string]> = [['Hey Claude', ''], ['hey cloud', ''], ['Hey, Claude. Texts', 'Texts'], ['OK Claude, what is 2 plus 2?', 'what is 2 plus 2?'], ['a Claude tomorrow', 'tomorrow'], ['Hey Claude take me to Menards', 'take me to Menards'], ['um hey Claude, close', 'close']]
+    const yes: Array<[string, string]> = [['Hey Claude', ''], ['hey cloud', ''], ['Hey, Claude. Texts', 'Texts'], ['OK Claude, what is 2 plus 2?', 'what is 2 plus 2?'], ['a Claude tomorrow', 'tomorrow'], ['Hey Claude take me to Menards', 'take me to Menards'], ['um hey Claude, close', 'close'], ['and I told him hey Claude, tomorrow', 'tomorrow']]
     for (const [t, rest] of yes) assert.equal(voice.afterWake(t), rest, t)
-    for (const t of ['', 'claude is great', 'they said hey claude', 'a quad of them', 'hey you', 'he called me yesterday', 'okay cool', 'hey Claudette hi']) assert.equal(voice.afterWake(t), undefined, t)
+    for (const t of ['', 'claude is great', 'a quad of them', 'hey you', 'he called me yesterday', 'okay cool', 'hey Claudette hi']) assert.equal(voice.afterWake(t), undefined, t)
   }],
   ['voice: wake words of your own', async () => {
     for (const bad of ['abc', 'ok', 'send it', 'Tomorrow', 'next one', 'there', 'one two three four five six']) assert.notEqual(await voice.saveWake(bad), '', bad)
     assert.equal(voice.wakeName(), 'Hey Claude', 'a bad one changes nothing')
     const check = (t: string, rest: string | undefined) => assert.equal(voice.afterWake(t), rest, `"${t}" with ${voice.wakeName()}`)
     assert.equal(await voice.saveWake('  Jarvis '), ''); assert.equal(voice.wakeText.get(), 'Jarvis'); assert.equal(store.get('wake'), 'Jarvis'); assert.match(voice.voiceHelp.get(), /^Say "Jarvis"/)
-    check('Jarvis', ''); check('Jervis, open texts', 'open texts'); check('Hey Jarvis what time is it?', 'what time is it?'); check('Hey Claude texts', undefined); check('I like Jarvis', undefined); check('harvest the corn', undefined); check('', undefined)
+    check('Jarvis', ''); check('Jervis, open texts', 'open texts'); check('Hey Jarvis what time is it?', 'what time is it?'); check('Hey Claude texts', undefined); check('I like Jarvis', undefined); check('hey Travis texts', 'texts'); check('hey service', ''); check('so then I said hey Jarvis tasks', 'tasks'); check('Travis called', undefined); check('hey Charles', undefined); check('hey guys', undefined); check('hey Jeff', undefined); check('harvest the corn', undefined); check('', undefined)
     assert.equal(await voice.saveWake('Yo Glasses'), ''); check('yo glasses tomorrow', 'tomorrow'); check('Yoglasses close', 'close'); check('your glasses are nice', undefined); check('glasses', undefined)
     assert.equal(await voice.saveWake('R2-D2'), ''); check('R2 D2 texts', 'texts'); check('r2d2', '')
     assert.equal(await voice.saveWake('Okay Computer'), ''); check('OK computer call Sam', 'call Sam'); await voice.loadVoice(); assert.equal(voice.wakeName(), 'Okay Computer')
     assert.equal(await voice.saveWake('  '), ''); assert.equal(voice.wakeText.get(), 'Hey Claude'); check('Hey Claude texts', 'texts'); assert.equal(store.get('wake'), '')
+  }],
+  ['voice: taught how this phone hears the wake words', async () => {
+    await voice.saveWake('Jarvis'); voice.teach(); assert.match(voice.teachLine.get(), /on first/); mic.auto = false; await voice.setVoice(true); await until('ear', () => mic.open === 1); voice.teach(); assert.match(voice.teachLine.get(), /1 of 5/)
+    assert.equal(voice.afterWake('chavez tomorrow'), undefined); for (const t of ['Jarvis', 'Chavez', 'yes', 'jar of this', 'Jarvis']) { await wait(900); const was = voice.teachLine.get(); phone.heard = t; mic.talk(500); await until('next', () => voice.teachLine.get() !== was, 4000); assert.equal(at(), 'home') }
+    assert.match(voice.teachLine.get(), /understood 2 of 5 before, and 4 of 5 now/); assert.equal(voice.afterWake('Chavez, tomorrow'), 'tomorrow'); assert.equal(voice.afterWake('jar of this'), ''); assert.equal(voice.afterWake('yes'), undefined, 'an everyday word is never taken for it')
+    await voice.loadVoice(); assert.equal(voice.afterWake('chavez'), ''); await voice.saveWake(''); assert.equal(voice.afterWake('chavez'), undefined, 'new wake words start afresh'); await voice.setVoice(false); await until('shut', () => mic.open === 0); mic.auto = true; m.collapse(); await until('message gone', () => m.hintOn.get() === 0, 5000)
   }],
   ['voice: buttons are whole sentences, never words in passing', async () => {
     m.collapse(); await m.refresh()
@@ -387,6 +404,30 @@ const tests: Array<[string, () => Promise<void>]> = [
     phone.heard = 'I am leaving right now. See you at 6.'; await until('the full words at the end', () => m.useLabel.get() === 'Send' && m.dictText.get() === phone.heard, 12000); m.collapse(); phone.messages = []; await m.refresh()
     await voice.setVoice(true); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); phone.ask = { state: 'done', answer: 'Sunny.' }; voice.heard('Hey Claude weather', { at: Date.now() }); await until('answer', () => m.ansText.get() === 'Sunny.'); await wait(400)
     phone.heard = 'okay cool'; mic.talk(1500); await until('in the title', () => m.ansTitle.get() === '“okay cool”', 1500); await until('title back', () => /that is all/.test(m.ansTitle.get()), 4000); assert.equal(m.ansText.get(), 'Sunny.', 'the answer never left'); m.collapse(); await wait(900)
+  }],
+  ['reading the answer out to someone is not a question; cancel still works', async () => {
+    m.collapse(); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0 && voice.micDot.get() < 1); phone.log.length = 0; const asks = () => phone.log.filter(q => q.op === 'ask').length; const A = 'It is 31 and sunny today, with a little snow tonight after nine.'
+    phone.ask = { state: 'done', answer: A }; voice.heard('Hey Claude weather', { at: Date.now() }); await until('answer', () => m.ansText.get() === A); await wait(500)
+    for (const t of ['it is 31 and sunny today', 'sunny today with a little snow tonight']) { phone.heard = t; mic.talk(900); await wait(3000); assert.equal(asks(), 1, t); assert.equal(m.ansText.get(), A); assert.match(m.ansTitle.get(), /that is all/) }
+    assert.ok(!voice.isEcho('what about tonight after nine', Date.now())); assert.ok(!voice.isEcho('is it sunny today with snow', Date.now())); assert.ok(!voice.isEcho('cancel', Date.now()))
+    phone.ask = { state: 'done', answer: '[not for me]' }; phone.heard = 'yeah so bring your big coat buddy'; mic.talk(900); await until('asked', () => asks() === 2, 4000); await until('back', () => m.ansText.get() === A); phone.heard = 'cancel'; await wait(400); mic.talk(500); await until('home', () => at() === 'home', 3000)
+  }],
+  ['voice: still caught after a lot of other talk', async () => {
+    await until('ear', () => mic.open === 1 && voice.micDot.get() < 1); await wait(600); voice.pace.giveUpMs = 700; phone.heard = 'and then the other guy said that we could'; mic.talk(4500); await wait(2500); assert.equal(at(), 'home'); phone.heard = 'we could hey Claude tomorrow'; await until('calendar', () => at() === 'calendar', 5000); voice.pace.giveUpMs = 5000; m.collapse(); await wait(900)
+  }],
+  ['talking back: reads answers, stops when you speak, and never hears itself', async () => {
+    const quiet = async () => { m.collapse(); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0 && voice.micDot.get() < 1); await wait(500) }
+    await quiet(); phone.said.length = 0; phone.talks = true; phone.sayMs = 2500; phone.log.length = 0; const asks = () => phone.log.filter(q => q.op === 'ask').length
+    phone.ask = { state: 'done', answer: 'You have the dentist at three and then dinner with Sam at six.' }; voice.heard('Hey Claude what is on today', { at: Date.now() }); await until('said', () => phone.said.length === 1); assert.equal(phone.said[0], 'You have the dentist at three and then dinner with Sam at six.'); const n = asks()
+    // Its own voice in the mic, with a word wrong: not a question, and it goes on talking.
+    phone.hushes = 0; phone.heard = 'dentist at three and then dinner with ham at six'; mic.talk(700); await wait(2300); assert.equal(asks(), n, 'its own voice is not a question'); assert.equal(phone.hushes, 0, 'nor does it stop itself'); assert.equal(at(), 'answer')
+    await wait(900); phone.ask = { state: 'done', answer: 'It is at the office on Main Street and you should leave by two thirty to get there.' }; phone.sayMs = 6000; voice.heard('where is it', { at: Date.now() }); await until('said', () => phone.said.length === 2)
+    // Talking over it stops it, and is heard.
+    phone.ask = { state: 'done', answer: 'Cold.' }; phone.heard = 'never mind that how cold is it'; mic.talk(900); await until('hushed', () => phone.hushes > 0, 1500); await until('asked', () => asks() === n + 2, 4000); await until('said', () => phone.said.includes('Cold.'))
+    // Something waiting for a yes is read out, and so is what came of it.
+    phone.sayMs = 200; await wait(300); phone.ask = { state: 'done', answer: 'Add', draft: { kind: 'add', id: '', name: 'Eggs', text: 'Eggs' } }; voice.heard('add eggs to my list', { at: Date.now() }); await until('offer', () => at() === 'offer'); await wait(800); assert.match(phone.said[phone.said.length - 1], /Eggs/); voice.heard('yes', { at: Date.now() }); await until('said', () => phone.said.includes('Added. Anything else?'))
+    // "That is all" ends the talking too.
+    phone.sayMs = 5000; phone.ask = { state: 'done', answer: 'A long story about the weather.' }; voice.heard('tell me about the weather', { at: Date.now() }); await until('said', () => phone.said.includes('A long story about the weather.')); const h = phone.hushes; await wait(50); voice.heard('that is all', { at: Date.now() }); await until('hushed', () => phone.hushes > h); assert.equal(at(), 'home'); phone.talks = false; await wait(300)
   }],
   ['voice: dictating takes the mic over cleanly, however quickly', async () => {
     for (const gap of [0, 5, 40, 320]) {

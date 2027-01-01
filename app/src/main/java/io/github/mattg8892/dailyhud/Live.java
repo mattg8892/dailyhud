@@ -35,6 +35,10 @@ final class Live {
     private static final byte[] OVER = new byte[0];
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static Live now;
+    // Sentences that are over but may still be asked about: one that began later must not be pushed out by them.
+    private static final java.util.LinkedHashMap<String, Live> past = new java.util.LinkedHashMap<String, Live>() {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Live> e) { return size() > 6; }
+    };
 
     private final Context app;
     private final String id;
@@ -42,6 +46,7 @@ final class Live {
     private final ByteArrayOutputStream all = new ByteArrayOutputStream();
     private String settled = "";               // stretches the recognizer has finished with
     private String guess = "";                 // what it makes of the one it is on
+    private ArrayList<String> others = new ArrayList<>();      // what else it may have been
     private String problem = "";
     private String kept = "";                  // words from before the recognizer was started again
     private int from;                         // where in the sound this try starts
@@ -59,9 +64,11 @@ final class Live {
     static JSONObject take(Context app, String id, String base64, boolean end, boolean drop, String expect) throws Exception {
         Live l;
         synchronized (Live.class) {
+            Live old = past.get(id);
+            if (old != null) return old.answer(0);
             if (now == null || !now.id.equals(id)) {
                 if (drop || id.isEmpty()) return new JSONObject().put("ok", true).put("text", "").put("final", true);
-                if (now != null) now.close();
+                if (now != null) { past.put(now.id, now); now.close(); }
                 now = new Live(app, id, expect);
                 now.begin();
             }
@@ -101,7 +108,7 @@ final class Live {
             if (left <= 0) break;
             wait(left);
         }
-        JSONObject out = new JSONObject().put("ok", problem.isEmpty()).put("text", words()).put("final", finished);
+        JSONObject out = new JSONObject().put("ok", problem.isEmpty()).put("text", words()).put("final", finished).put("others", new org.json.JSONArray(others));
         if (!problem.isEmpty()) out.put("error", problem);
         if (waitMs > 0 && !finished) close();              // it took too long: the words so far will have to do
         return out;
@@ -165,6 +172,7 @@ final class Live {
             private boolean current() { return recognizer == r && !finished; }
             private String first(Bundle b) {
                 ArrayList<String> list = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (list != null && list.size() > 1 && settled.isEmpty()) others = new ArrayList<>(list.subList(1, Math.min(5, list.size())));
                 return list == null || list.isEmpty() || list.get(0) == null ? "" : list.get(0).trim();
             }
             @Override public void onPartialResults(Bundle b) {
@@ -229,7 +237,7 @@ final class Live {
             r.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
-                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
                     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)

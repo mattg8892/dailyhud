@@ -43,6 +43,7 @@ import java.util.concurrent.Executors;
  *   {"t": key, "op": "transcribe", "id": recId, "parts": n}          turn the recording into text
  *                                        with "local": true it is done on this phone or not at all (voice control)
  *   {"t": key, "op": "live", "id": id, "d": base64, "end": false}    words so far, while still speaking (voice control)
+ *   {"t": key, "op": "say", "text": "..."}   read aloud in Bluetooth headphones; answers when it is over. "hush" stops it
  *   {"t": key, "op": "heard", "id": recId}                           working, done (with the text) or error
  *   {"t": key, "op": "askState"}                 working, done (with the answer) or error
  *   {"t": key, "op": "navFind", "q": "...", "lat": n, "lon": n}      places that match, nearest first
@@ -63,7 +64,7 @@ final class Bridge {
 
     private static Thread acceptor;
     private static ServerSocket server;
-    private static final ExecutorService workers = Executors.newFixedThreadPool(6);
+    private static final ExecutorService workers = Executors.newFixedThreadPool(8);
 
     // A counter that goes up whenever something the glasses show has changed. The glasses app leaves
     // one "wait" request open; it is answered the moment this moves, so a new text reaches the lens
@@ -307,11 +308,17 @@ final class Bridge {
             case "heard":
                 return Transcriber.snapshot(in.optString("id", ""));
             case "ask": {
+                Speak.warm(app);
                 String failed = Ask.start(app, in.optString("q", ""), in.optBoolean("fresh", false),
                         Geo.rough(in.optDouble("lat", 99), in.optDouble("lon", 999), in.optLong("placeAt", 0), System.currentTimeMillis()));
                 if (failed == null) return out.put("ok", true);
                 return out.put("ok", false).put("error", failed);
             }
+            case "say":
+                return out.put("ok", true).put("spoken", Speak.say(app, in.optString("text", "")));
+            case "hush":
+                Speak.hush();
+                return out.put("ok", true);
             case "askState":
                 return Ask.snapshot();
             case "ignore":

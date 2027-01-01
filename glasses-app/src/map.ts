@@ -4,7 +4,7 @@ import { inks, MARKER, plainView, WINDOW, ZOOM } from './trip'
 
 const ROUTE = 0xff44ff66
 // By size of road, biggest first: how wide on the lens, and how bright.
-const ROADS = [{ px: 4, color: 0xff35b04d }, { px: 3, color: 0xff2ea646 }, { px: 2.4, color: 0xff289040 }, { px: 1.6, color: 0xff237a36 }]
+const ROADS = [{ px: 2.4, color: 0xff1f8036 }, { px: 2, color: 0xff1c7331 }, { px: 1.6, color: 0xff19662b }, { px: 1.2, color: 0xff165a26 }]
 
 export function drawSheet(canvas: Canvas, rect: { x: number; y: number; width: number; height: number }, i: number): void {
   const ink = inks[i]
@@ -31,9 +31,10 @@ export function drawSheet(canvas: Canvas, rect: { x: number; y: number; width: n
     else path.lineTo(x + ink.route[k], y + ink.route[k + 1])
   }
   const shape = path.build()
-  // A dark edge keeps the route apart from the streets it crosses.
-  canvas.drawPath({ color: 0xff000000, style: 'stroke', strokeWidth: 10 / ZOOM, strokeCap: 'round', strokeJoin: 'round', antiAlias: true }, shape)
-  canvas.drawPath({ color: ROUTE, style: 'stroke', strokeWidth: 6 / ZOOM, strokeCap: 'round', strokeJoin: 'round', antiAlias: true }, shape)
+  // On a one-color lens only width, brightness and black space tell the route from a street. So streets are
+  // thin and dim, and a wide dark edge clears them away from beside it.
+  canvas.drawPath({ color: 0xff000000, style: 'stroke', strokeWidth: 17 / ZOOM, strokeCap: 'round', strokeJoin: 'round', antiAlias: true }, shape)
+  canvas.drawPath({ color: ROUTE, style: 'stroke', strokeWidth: 9 / ZOOM, strokeCap: 'round', strokeJoin: 'round', antiAlias: true }, shape)
 }
 
 /** The plain map: the same sheet, turned and moved into the window here instead of by the glasses. */

@@ -163,6 +163,7 @@ final class Ask {
 
     private static synchronized void finish(int my, String q, boolean ok, String text, JSONObject drafted) {
         if (my != run) return;                         // a newer question took over
+        if (ok && drafted == null && text.toLowerCase(Locale.US).contains(Claude.NOT_ME)) { state = "done"; answer = "[" + Claude.NOT_ME + "]"; draft = null; return; }
         state = ok ? "done" : "error";
         answer = text;
         draft = drafted;

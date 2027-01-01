@@ -15,6 +15,7 @@ iPhone is not supported: it does not let an app see or answer other apps' notifi
 
 - Shows new texts and lets you answer by voice. Text or call your starred contacts.
 - Optional voice control, off until you turn it on: say "Hey Claude" (or wake words of your own) and what you want, or just say the button on screen.
+- Optional talking back (a test, off until you turn it on): reads Claude's answers aloud in your Bluetooth headphones, with a voice that runs on the phone.
 - Keeps a task list, added by voice or on the phone.
 - Shows today's and tomorrow's calendar.
 - Turn-by-turn directions with a mini map, started by voice, by typing a place, or by dropping a pin on a map in the phone app, using **your own free TomTom API key**. Or the next turn from Google Maps, without a map.

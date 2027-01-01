@@ -115,7 +115,13 @@ export const prints = [state(new Print()), state(new Print())]
 export const slideX = [state(0), state(0)]
 export const slideY = [state(0), state(0)]
 export const sheetOn = [state(0), state(0)]
-export const mapTurn = state(0)
+// How each sheet is turned. A sheet is drawn already turned most of the way, and a quarter turn short, so that
+// this stays between 0 and 180 and never passes either: an angle that goes from 359 to 1 can be taken for
+// nearly a whole turn back, and the map would spin.
+export const turns = [state(90), state(90)]
+const MIDDLE = 90
+const SWING = 85                   // as far as a sheet may turn either way
+const FRESH = 40                   // turned this far, the next sheet is drawn
 export const mapOn = state(0)
 
 // The plain map: one picture drawn again at every fix. It steps instead of gliding, and is there in case
@@ -145,10 +151,10 @@ function light(): void {
 }
 /** The sheet the plain picture is taken from, and how it lies under the marker. */
 export function plainView(): { sheet: number; x: number; y: number; turn: number } {
-  return { sheet: front, x: slideX[front].get(), y: slideY[front].get(), turn: mapTurn.get() * RAD }
+  return { sheet: front, x: slideX[front].get(), y: slideY[front].get(), turn: turns[front].get() * RAD }
 }
 
-interface Laid { at: Spot; scale: number; way: Way | undefined; streets: boolean }
+interface Laid { at: Spot; base: number; scale: number; way: Way | undefined; streets: boolean }
 const laid: Array<Laid | undefined> = [undefined, undefined]
 let front = 0
 let swapping: ReturnType<typeof setTimeout> | undefined
@@ -160,16 +166,17 @@ function set(s: State<number>, value: number): void {
   if (s.get() !== v) s.set(v)
 }
 
+const BEHIND = 15                  // meters of route drawn behind the car: where you have been is not where to go
 /** The route as it crosses a sheet. */
 function routeInk(way: Way, at: Spot, k: number, from: number, reach: number): number[] {
   const out: number[] = []
   for (let i = 0; i + 1 < way.spots.length; i++) {
-    if (way.far[i + 1] < from - reach || way.far[i] > from + 3 * reach) {
+    if (way.far[i + 1] < from - BEHIND || way.far[i] > from + 3 * reach) {
       if (out.length) break
       continue
     }
     // A long straight piece is cut to the part near the sheet, so nothing is drawn miles away.
-    const a = Math.max(way.far[i], from - reach)
+    const a = Math.max(way.far[i], from - BEHIND)
     const b = Math.min(way.far[i + 1], from + 3 * reach)
     if (out.length === 0) { const p = onWay(way, a); out.push(east(p.lon, at) / k, -north(p.lat, at) / k) }
     const p = onWay(way, b)
@@ -179,7 +186,7 @@ function routeInk(way: Way, at: Spot, k: number, from: number, reach: number): n
 }
 
 /** Draws the next sheet out of sight, and swaps it in once it has settled into place. */
-async function lay(at: Spot, scale: number, from: number): Promise<void> {
+async function lay(at: Spot, scale: number, from: number, base: number): Promise<void> {
   if (laying) return
   laying = true
   const mine = run
@@ -193,12 +200,12 @@ async function lay(at: Spot, scale: number, from: number): Promise<void> {
     if (mine !== run) return
     const back = 1 - front
     inks[back] = {
-      roads: roads.map(r => r.map((v, i) => i === 0 ? v : Math.round((i % 2 ? v : -v) / k * 10) / 10)),
-      route: now ? routeInk(now, at, k, from, reach) : [],
+      roads: roads.map(r => [r[0], ...turned(r.slice(1).map((v, i) => (i % 2 ? -v : v) / k), base)]),
+      route: now ? turned(routeInk(now, at, k, from, reach), base) : [],
     }
-    laid[back] = { at, scale, way: now, streets }
+    laid[back] = { at, base, scale, way: now, streets }
     prints[back].update(p => { p.n++ })
-    if (aim) slide(back, aim)
+    if (aim) { slide(back, aim); turnTo(back, facing) }
     const first = !laid[front]
     if (swapping) clearTimeout(swapping)
     const swap = (): void => {
@@ -214,13 +221,32 @@ async function lay(at: Spot, scale: number, from: number): Promise<void> {
   }
 }
 
+/** Points (x, y, x, y, …) as they lie on a sheet drawn for this heading. */
+function turned(xy: number[], base: number): number[] {
+  const a = (-base - MIDDLE) * RAD
+  const c = Math.cos(a)
+  const s = Math.sin(a)
+  const out: number[] = []
+  for (let i = 0; i + 1 < xy.length; i += 2) out.push(Math.round((xy[i] * c - xy[i + 1] * s) * 10) / 10, Math.round((xy[i] * s + xy[i + 1] * c) * 10) / 10)
+  return out
+}
+
+/** Turns a sheet so that this heading is up. */
+function turnTo(i: number, heading: number): void {
+  const l = laid[i]
+  if (l) set(turns[i], MIDDLE + Math.max(-SWING, Math.min(SWING, swing(heading, l.base))))
+}
+
 /** Puts a spot on the ground under the marker. */
 function slide(i: number, at: Spot): void {
   const l = laid[i]
   if (!l) return
   const k = l.scale * ZOOM
-  set(slideX[i], -east(at.lon, l.at) / k)
-  set(slideY[i], north(at.lat, l.at) / k)
+  const a = (-l.base - MIDDLE) * RAD
+  const x = -east(at.lon, l.at) / k
+  const y = north(at.lat, l.at) / k
+  set(slideX[i], x * Math.cos(a) - y * Math.sin(a))
+  set(slideY[i], x * Math.sin(a) + y * Math.cos(a))
 }
 
 // ---- Following the trip -------------------------------------------------------------------------
@@ -294,6 +320,7 @@ function clear(): void {
   if (swapping) clearTimeout(swapping)
   swapping = undefined
   laid[0] = laid[1] = undefined
+  facing = -1
   for (const s of [...sheetOn, plainOn, mapOn]) set(s, 0)
   if (tripStatus.get() !== 'Directions: not running.') tripStatus.set('Directions: not running.')
 }
@@ -449,14 +476,17 @@ function draw(p: Fix): void {
     aim = { lat: p.lat + lead * Math.cos(heading * RAD) / M_PER_DEG, lon: p.lon + lead * Math.sin(heading * RAD) / (M_PER_DEG * Math.cos(p.lat * RAD)) }
   }
   if (!seen) return                                    // another screen is up
-  // Always the short way round, so passing north never spins the map.
-  set(mapTurn, mapTurn.get() + swing(mapTurn.get(), -heading))
-  slide(0, aim)
-  slide(1, aim)
+  // Standing still or creeping, GPS does not know which way the car points: keep the last heading. Small
+  // wobbles are not worth turning for either.
+  const known = way && following ? p.speed > 0.8 : p.speed > 2.5
+  if (facing < 0 || (known && Math.abs(swing(facing, heading)) > 2)) facing = heading
+  heading = facing
+  for (const i of [0, 1]) { slide(i, aim); turnTo(i, facing) }
   if (plain && laid[front]) plainPrint.update(p => { p.n++ })
   restock(p, heading)
 }
 
+let facing = -1                    // the heading that is up on the map
 let scale = NEAR
 let scaleAt = 0
 
@@ -473,15 +503,16 @@ function restock(p: Fix, heading: number): void {
     // Time left on this sheet: drawing the next one takes a few seconds.
     const reach = apart(now.at, aim) / (now.scale * ZOOM) + p.speed * 4 / (now.scale * ZOOM)
     const old = Date.now() - laidAt
-    if (now.scale === scale && now.way === way && reach < ROOM && (now.streets || old < timing.again)) return
-    if (now.scale === scale && now.way === way && old < timing.least) return
+    const fresh = Math.abs(swing(heading, now.base)) < FRESH
+    if (now.scale === scale && now.way === way && fresh && reach < ROOM && (now.streets || old < timing.again)) return
+    if (now.scale === scale && now.way === way && old < (fresh ? timing.least : timing.least / 2)) return
   }
   laidAt = Date.now()
   // The middle of the sheet goes ahead of the car, so it lasts longer.
   const ahead = p.speed > 2 ? ROOM * k * 0.75 : 0
   const at = way && far >= 0 && strays === 0 ? along(way, aimFar, ahead)
     : { lat: aim.lat + ahead * Math.cos(heading * RAD) / M_PER_DEG, lon: aim.lon + ahead * Math.sin(heading * RAD) / (M_PER_DEG * Math.cos(aim.lat * RAD)) }
-  void lay(at, scale, Math.max(0, aimFar))
+  void lay(at, scale, Math.max(0, aimFar), heading)
 }
 let laidAt = 0
 
@@ -518,5 +549,5 @@ export async function places(words: string): Promise<{ found: Place[]; miles: bo
 }
 
 /** For the simulation: what is on a sheet, and where the map is heading. */
-export function sheetAt(i: number): { at: Spot; scale: number } | undefined { return laid[i] }
+export function sheetAt(i: number): { at: Spot; base: number; scale: number } | undefined { return laid[i] }
 export function aimAt(): Spot | undefined { return aim }

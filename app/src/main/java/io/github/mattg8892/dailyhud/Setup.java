@@ -35,7 +35,7 @@ final class Setup {
     String signature() {
         return MainActivity.hasAccess(a) + "," + ReplyListenerService.connected + "," + linkLine() + "," + ClaudeKey.isSet(a) + ","
                 + Transcriber.allowed(a) + People.canRead(a) + People.canText(a) + People.canCall(a)
-                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + MapsWatch.on(a) + Nav.raw() + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine + TomTomKey.isSet(a) + Trip.to() + CalendarAdd.last(a);
+                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + MapsWatch.on(a) + Nav.raw() + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine + TomTomKey.isSet(a) + Trip.to() + CalendarAdd.last(a) + Speak.on(a) + Speak.headphones(a) + Speak.last() + SpeakService.running;
     }
 
     void draw(LinearLayout list) {
@@ -147,6 +147,29 @@ final class Setup {
         c = card("10. Glasses battery", near, !near ? "Lets DailyHUD look for the glasses' battery level."
                 : glasses >= 0 ? "Glasses " + glasses + "%." : "Android is not reporting the glasses' battery, so the glasses show the phone's.");
         if (!near && Build.VERSION.SDK_INT >= 31) add(c, "Allow nearby devices", false, () -> ask(Manifest.permission.BLUETOOTH_CONNECT));
+
+        boolean talks = Speak.on(a);
+        String phones = Speak.headphones(a);
+        c = card("11. Talking back (test)", talks, talks ? "On. Claude's answers are read to you in your Bluetooth headphones." : "Reads Claude's answers aloud in your Bluetooth headphones, with this phone's own voice.");
+        note(c, phones == null ? "No Bluetooth headphones are playing this phone's sound right now, so it stays silent." : "Your headphones: " + phones + ".");
+        note(c, "It never speaks from the phone itself, and stays silent during calls. What Claude shows is said out loud, which can include a message you are about to send." + (Speak.needsService() ? " On this Android version it needs a small notification that stays up while this is on." : ""));
+        add(c, talks ? "Turn off" : "Turn on", !talks, () -> {
+            Speak.set(a, !talks);
+            if (!talks && Speak.needsService()) ask(Manifest.permission.POST_NOTIFICATIONS);
+            redraw.run();
+        });
+        if (talks) {
+            add(c, "Test in 10 seconds", true, () -> {
+                say(Speak.headphones(a) == null ? "Connect your headphones first" : "Lock your phone now and listen");
+                Context app = a.getApplicationContext();
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    Thread t = new Thread(() -> Speak.say(app, Speak.TEST), "dailyhud-say");
+                    t.setDaemon(true);
+                    t.start();
+                }, 10_000);
+            });
+            if (!Speak.last().isEmpty()) note(c, "Last time:\n" + Speak.last());
+        }
 
         LinearLayout about = Ui.card(a);
         about.addView(Ui.heading(a, "About"));

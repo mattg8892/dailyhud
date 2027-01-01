@@ -318,6 +318,14 @@ export async function callAction(action: 'answer' | 'decline'): Promise<void> {
   if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not do that')
 }
 
+/** Reads this aloud in Bluetooth headphones, when that is on. Answers once it is over: false when nothing was said. */
+export async function sayAloud(text: string): Promise<boolean> {
+  const reply = await call({ op: 'say', text }, 95000) as Reply & { spoken?: boolean }
+  return reply.ok && reply.spoken === true
+}
+
+export async function hushAloud(): Promise<void> { await call({ op: 'hush' }) }
+
 /** Hands a spoken question to the phone app, which asks Claude. The answer is fetched with askState. */
 export async function askStart(question: string, fresh: boolean, place?: { lat: number; lon: number; at: number }): Promise<void> {
   // fresh: a new conversation, so the phone app forgets the earlier back-and-forth first
@@ -346,10 +354,10 @@ export async function startTranscribe(id: string, parts: number, local = false, 
 }
 
 /** A piece of speech while it is still going on. Answers with the words so far. */
-export async function livePiece(id: string, data: string, how: { end?: boolean; drop?: boolean; expect: string }): Promise<{ text: string; final: boolean }> {
-  const reply = await call({ op: 'live', id, d: data, ...how }, 6000) as Reply & { text?: string; final?: boolean }
+export async function livePiece(id: string, data: string, how: { end?: boolean; drop?: boolean; expect: string }): Promise<{ text: string; final: boolean; others: string[] }> {
+  const reply = await call({ op: 'live', id, d: data, ...how }, 6000) as Reply & { text?: string; final?: boolean; others?: string[] }
   if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not listen'))
-  return { text: reply.text ?? '', final: reply.final === true }
+  return { text: reply.text ?? '', final: reply.final === true, others: reply.others ?? [] }
 }
 
 export async function heardState(id: string): Promise<{ state: string; text: string; detail: string }> {

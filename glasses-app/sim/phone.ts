@@ -8,16 +8,18 @@ export const phone = {
   trip: undefined as undefined | Record<string, unknown>, places: [] as unknown[], route: undefined as unknown, routeFail: '', roads: [] as number[][],
   alerts: [] as Array<{ id: string; app: string; text: string }>,
   people: [{ id: '7', name: 'Sam' }], call: { ringing: false, who: '', since: 0, canAnswer: true, canDecline: true },
+  said: [] as string[], talks: false, sayMs: 1500, hushes: 0,
   local: [] as boolean[], lives: 0, drops: 0, expect: '', hearFail: '',
   log: [] as Array<Record<string, unknown>>,
 }
 let trips = 0
+let quiet: () => void = () => undefined
 const pieces = new Map<string, number>()
 const waiting: Array<() => void> = []
 export function changed() { phone.v++; for (const w of waiting.splice(0)) w() }
-function handle(q: Record<string, any>): Record<string, unknown> {
+function handle(q: Record<string, any>): Record<string, unknown> | Promise<unknown> {
   if (q.t !== KEY) return { ok: false, error: 'Wrong link key' }
-  if (!['hub', 'heard', 'askState', 'audio', 'wait', 'transcribe', 'live'].includes(q.op)) phone.log.push(q)
+  if (!['hub', 'heard', 'askState', 'audio', 'wait', 'transcribe', 'live', 'say', 'hush'].includes(q.op)) phone.log.push(q)
   switch (q.op) {
     case 'hub': {
       const out: Record<string, unknown> = {
@@ -42,6 +44,8 @@ function handle(q: Record<string, any>): Record<string, unknown> {
     case 'heard': return phone.hearFail ? { ok: true, state: 'error', answer: '', detail: phone.hearFail } : { ok: true, state: 'done', answer: phone.heard, detail: '' }
     case 'askState': return { ok: true, ...phone.ask }
     case 'transcribe': phone.local.push(!!q.local); phone.expect = q.expect; return { ok: true }
+    case 'say': phone.said.push(String(q.text)); return phone.talks ? new Promise<unknown>(done => { quiet = () => done({ ok: true, spoken: true }); setTimeout(quiet, phone.sayMs) }) : { ok: true, spoken: false }
+    case 'hush': phone.hushes++; quiet(); return { ok: true }
     case 'live': {
       if (phone.hearFail) return { ok: false, error: phone.hearFail }
       if (q.drop) { phone.drops++; return { ok: true, text: '', final: true } }
@@ -63,6 +67,6 @@ export const server = net.createServer(c => {
     const q = JSON.parse(buf)
     const send = (o: unknown) => { c.end(JSON.stringify(o) + '\n') }
     if (q.op === 'wait' && q.t === KEY && q.v === phone.v) waiting.push(() => send({ ok: true, v: phone.v }))
-    else send(q.op === 'wait' && q.t === KEY ? { ok: true, v: phone.v } : handle(q))
+    else void Promise.resolve(q.op === 'wait' && q.t === KEY ? { ok: true, v: phone.v } : handle(q)).then(send)
   })
 })

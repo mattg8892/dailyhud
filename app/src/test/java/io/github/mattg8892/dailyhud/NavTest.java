@@ -222,4 +222,22 @@ public class NavTest {
         System.out.println("live map, style loads: " + all);
         for (String u : all) assertTrue(u, u.startsWith("https://tiles.openfreemap.org/"));
     }
+
+    @Test public void whatIsReadAloudIsPlain() {
+        assertEquals("Sunny and 31 degrees. See", Speak.plain("**Sunny** and 31°F. See https://example.com/a?b=c \u2600\uFE0F"));
+        assertEquals("", Speak.plain(null));
+        assertEquals("", Speak.plain(" \uD83D\uDE00 "));
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 100; i++) sb.append("This is a sentence. ");
+        String cut = Speak.plain(sb.toString());
+        assertTrue(cut.length() <= 701 && cut.endsWith("sentence."));
+    }
+
+    @Test public void carsAndLoudspeakersAreNotHeadphones() {
+        assertTrue(Speak.loud(0x420));
+        assertTrue(Speak.loud(0x414));
+        assertFalse(Speak.loud(0x418));
+        assertFalse(Speak.loud(0x404));
+        assertFalse("the phone's own speaker", Speak.bluetooth(2));
+    }
 }

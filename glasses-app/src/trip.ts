@@ -1,13 +1,8 @@
-// DailyHUD's own directions: follows the car along the route and keeps the mini map moving.
+// DailyHUD's own directions: follows the car along the route, and says what the next turn is and how far.
 //
-// The phone app holds the trip and fetches places, routes and streets. This side knows where the car is.
-//
-// The map is made to glide, not to be redrawn. A sheet of map, bigger than its window, is drawn once.
-// After that only three numbers go to the glasses each second (slide across, slide down, turn), and the
-// glasses fill in the movement between them. A second sheet is drawn out of sight before the first runs
-// out, and the two are swapped.
-import { location, State, state, storage } from 'rapp'
-import { explain, LinkError, navFind, navRoads, navRoute, navStop, type Place, type Trip } from './link'
+// The phone app holds the trip and fetches places and routes. This side knows where the car is.
+import { location, state } from 'rapp'
+import { explain, LinkError, navFind, navRoute, navStop, type Place, type Trip } from './link'
 
 // ---- Sums on the ground, in meters -----------------------------------------------------------
 
@@ -88,166 +83,7 @@ export function distanceText(m: number, miles: boolean): string {
   return `${mi < 9.95 ? mi.toFixed(1) : Math.round(mi)} mi`
 }
 
-// ---- The mini map's window and sheets ----------------------------------------------------------
-
-/** The window, top right on the lens, and the marker's place in it: low, so there is more road ahead. */
-export const WINDOW = { x: 378, y: 8, w: 146, h: 140 }
-export const MARKER = { x: WINDOW.x + 73, y: WINDOW.y + 92 }
-/** A sheet is laid out this big and shown ZOOM times bigger, so it never has to be larger than the lens. */
-export const SHEET = 210
-export const ZOOM = 2.2
-export const GLIDE_MS = 1050       // a hair over the second between two fixes, so it never stops and starts
-
-const HALF = SHEET / 2
-const NEAR = 2.4                   // meters per dot on the lens in town…
-const WIDE = 6                     // …and on the highway
-/** How far, in the sheet's own dots, the car can go from its middle before a corner of the window runs empty. */
-const ROOM = HALF - Math.hypot(73, 92) / ZOOM
-
-/** What is on one sheet: streets by size, and the route, in the sheet's own dots from its middle. */
-export interface Ink { roads: number[][]; route: number[] }
-export const inks: Ink[] = [{ roads: [], route: [] }, { roads: [], route: [] }]
-
-@State
-class Print { n = 0 }
-
-export const prints = [state(new Print()), state(new Print())]
-export const slideX = [state(0), state(0)]
-export const slideY = [state(0), state(0)]
-export const sheetOn = [state(0), state(0)]
-// How each sheet is turned. A sheet is drawn already turned most of the way, and a quarter turn short, so that
-// this stays between 0 and 180 and never passes either: an angle that goes from 359 to 1 can be taken for
-// nearly a whole turn back, and the map would spin.
-export const turns = [state(90), state(90)]
-const MIDDLE = 90
-const SWING = 85                   // as far as a sheet may turn either way
-const FRESH = 40                   // turned this far, the next sheet is drawn
-export const mapOn = state(0)
-
-// The plain map: one picture drawn again at every fix. It steps instead of gliding, and is there in case
-// some glasses do not take to the sliding sheets.
-export const plainPrint = state(new Print())
-export const plainOn = state(0)
-let plain = false
-export const mapLabel = state('Mini map: smooth')
-function paintMapLabel(): void { mapLabel.set(plain ? 'Mini map: plain' : 'Mini map: smooth') }
-export async function loadMap(): Promise<void> {
-  plain = (await storage.get('plainMap')) === true
-  paintMapLabel()
-}
-export async function toggleMap(): Promise<void> {
-  plain = !plain
-  paintMapLabel()
-  light()
-  await storage.set('plainMap', plain)
-}
-/** Lights the sheet in use, or the plain picture. */
-function light(): void {
-  const up = laid[front] !== undefined
-  set(sheetOn[front], up && !plain ? 1 : 0)
-  set(sheetOn[1 - front], 0)
-  set(plainOn, up && plain ? 1 : 0)
-  if (up && plain) plainPrint.update(p => { p.n++ })
-}
-/** The sheet the plain picture is taken from, and how it lies under the marker. */
-export function plainView(): { sheet: number; x: number; y: number; turn: number } {
-  return { sheet: front, x: slideX[front].get(), y: slideY[front].get(), turn: turns[front].get() * RAD }
-}
-
-interface Laid { at: Spot; base: number; scale: number; way: Way | undefined; streets: boolean }
-const laid: Array<Laid | undefined> = [undefined, undefined]
-let front = 0
-let swapping: ReturnType<typeof setTimeout> | undefined
-let laying = false
-export const timing = { swapMs: GLIDE_MS + 250, again: 15000, parked: 60000, every: 6000, least: 2500 }
-
-function set(s: State<number>, value: number): void {
-  const v = Math.round(value * 100) / 100
-  if (s.get() !== v) s.set(v)
-}
-
-const BEHIND = 15                  // meters of route drawn behind the car: where you have been is not where to go
-/** The route as it crosses a sheet. */
-function routeInk(way: Way, at: Spot, k: number, from: number, reach: number): number[] {
-  const out: number[] = []
-  for (let i = 0; i + 1 < way.spots.length; i++) {
-    if (way.far[i + 1] < from - BEHIND || way.far[i] > from + 3 * reach) {
-      if (out.length) break
-      continue
-    }
-    // A long straight piece is cut to the part near the sheet, so nothing is drawn miles away.
-    const a = Math.max(way.far[i], from - BEHIND)
-    const b = Math.min(way.far[i + 1], from + 3 * reach)
-    if (out.length === 0) { const p = onWay(way, a); out.push(east(p.lon, at) / k, -north(p.lat, at) / k) }
-    const p = onWay(way, b)
-    out.push(east(p.lon, at) / k, -north(p.lat, at) / k)
-  }
-  return out.map(n => Math.round(n * 10) / 10)
-}
-
-/** Draws the next sheet out of sight, and swaps it in once it has settled into place. */
-async function lay(at: Spot, scale: number, from: number, base: number): Promise<void> {
-  if (laying) return
-  laying = true
-  const mine = run
-  const now = way
-  const k = scale * ZOOM                                   // meters per dot of the sheet
-  const reach = HALF * k * 1.2
-  let roads: number[][] = []
-  let streets = true
-  try { roads = await navRoads(at, reach, scale === WIDE, scale) } catch { streets = false }      // no streets just now: the route alone
-  try {
-    if (mine !== run) return
-    const back = 1 - front
-    inks[back] = {
-      roads: roads.map(r => [r[0], ...turned(r.slice(1).map((v, i) => (i % 2 ? -v : v) / k), base)]),
-      route: now ? turned(routeInk(now, at, k, from, reach), base) : [],
-    }
-    laid[back] = { at, base, scale, way: now, streets }
-    prints[back].update(p => { p.n++ })
-    if (aim) { slide(back, aim); turnTo(back, facing) }
-    const first = !laid[front]
-    if (swapping) clearTimeout(swapping)
-    const swap = (): void => {
-      swapping = undefined
-      if (mine !== run) return
-      front = back
-      light()
-      set(mapOn, 1)
-    }
-    if (first) { front = 1 - back; swap() } else swapping = setTimeout(swap, timing.swapMs)
-  } finally {
-    laying = false
-  }
-}
-
-/** Points (x, y, x, y, …) as they lie on a sheet drawn for this heading. */
-function turned(xy: number[], base: number): number[] {
-  const a = (-base - MIDDLE) * RAD
-  const c = Math.cos(a)
-  const s = Math.sin(a)
-  const out: number[] = []
-  for (let i = 0; i + 1 < xy.length; i += 2) out.push(Math.round((xy[i] * c - xy[i + 1] * s) * 10) / 10, Math.round((xy[i] * s + xy[i + 1] * c) * 10) / 10)
-  return out
-}
-
-/** Turns a sheet so that this heading is up. */
-function turnTo(i: number, heading: number): void {
-  const l = laid[i]
-  if (l) set(turns[i], MIDDLE + Math.max(-SWING, Math.min(SWING, swing(heading, l.base))))
-}
-
-/** Puts a spot on the ground under the marker. */
-function slide(i: number, at: Spot): void {
-  const l = laid[i]
-  if (!l) return
-  const k = l.scale * ZOOM
-  const a = (-l.base - MIDDLE) * RAD
-  const x = -east(at.lon, l.at) / k
-  const y = north(at.lat, l.at) / k
-  set(slideX[i], x * Math.cos(a) - y * Math.sin(a))
-  set(slideY[i], x * Math.sin(a) + y * Math.cos(a))
-}
+export const timing = { again: 15000, parked: 60000, every: 6000 }
 
 // ---- Following the trip -------------------------------------------------------------------------
 
@@ -264,8 +100,6 @@ let trip: Trip | undefined
 let run = 0                        // goes up when a trip starts or ends, so late answers are dropped
 let way: Way | undefined
 let far = -1                       // how far along the route the car is
-let aim: Spot | undefined          // the spot the map is gliding to
-let aimFar = -1
 let fix: Fix | undefined
 let fixAt = 0
 let strays = 0
@@ -277,7 +111,6 @@ let movedAt = 0
 let done = false
 let stopWatch: (() => void) | undefined
 let ticker: ReturnType<typeof setInterval> | undefined
-let seen = true
 
 interface Fix extends Spot { speed: number; heading: number; accuracy: number }
 
@@ -305,8 +138,6 @@ function clear(): void {
   guide = undefined
   way = undefined
   far = -1
-  aim = undefined
-  aimFar = -1
   fix = undefined
   strays = 0
   routing = false
@@ -317,11 +148,6 @@ function clear(): void {
   stopWatch = undefined
   if (ticker) clearInterval(ticker)
   ticker = undefined
-  if (swapping) clearTimeout(swapping)
-  swapping = undefined
-  laid[0] = laid[1] = undefined
-  facing = -1
-  for (const s of [...sheetOn, plainOn, mapOn]) set(s, 0)
   if (tripStatus.get() !== 'Directions: not running.') tripStatus.set('Directions: not running.')
 }
 
@@ -365,7 +191,7 @@ function coast(): void {
   if (quiet > 20000) { if (!done) say(guide?.distance ?? '', 'Waiting for GPS', guide?.arrow); return }
   if (!way || far < 0 || fix.speed < 3 || strays > 0) return
   far = Math.min(way.far[way.far.length - 1], far + fix.speed)
-  draw(fix)
+  draw()
 }
 
 /** A new position from the phone. */
@@ -381,7 +207,7 @@ export function moved(p: Fix): void {
   fix = p
   fixAt = now
   tripStatus.set(`Directions: to ${trip.name}. GPS within ${Math.round(p.accuracy)} m.`)
-  if (!way) { void route(); draw(p); return }
+  if (!way) { void route(); draw(); return }
 
   const total = way.far[way.far.length - 1]
   const m = match(way, p, far, p.speed, p.heading)
@@ -398,7 +224,7 @@ export function moved(p: Fix): void {
     // Off the route and moving away from it. Pulling out of a parking lot does not count.
     void route()
   }
-  draw(p)
+  draw()
 }
 
 function arrive(): void {
@@ -437,9 +263,8 @@ async function route(): Promise<void> {
     routeFails = 0
     strays = 0
     far = -1
-    aimFar = -1
     far = match(way, fix, -1, fix.speed, fix.heading).far
-    draw(fix)
+    draw()
   } catch (e) {
     if (mine !== run) return
     routeFails++
@@ -451,88 +276,12 @@ async function route(): Promise<void> {
   }
 }
 
-/** Puts the car's place on the lens: the words on the left and the map on the right. */
-function draw(p: Fix): void {
-  const following = way && far >= 0 && strays === 0
-  if (way && following) {
-    const next = way.turns.find(t => way!.far[t.at] > far + 6) ?? way.turns[way.turns.length - 1]
-    const left = next ? way.far[next.at] - far : way.far[way.far.length - 1] - far
-    say(distanceText(Math.max(0, left), way.miles), next?.arrow === 'end' || !next ? trip?.name ?? '' : next.road, next ? next.arrow : 'end')
-  }
-  // The lens takes a second to glide there, so the map heads for where the car will be by then.
-  const lead = p.speed > 1 ? p.speed * 1.2 : 0
-  let heading = p.heading >= 0 ? p.heading : 0
-  if (way && following) {
-    const end = way.far[way.far.length - 1]
-    let to = Math.min(end, far + lead)
-    if (to < aimFar && aimFar - to < 25) to = aimFar
-    aimFar = to
-    aim = onWay(way, to)
-    const behind = onWay(way, Math.max(0, to - 10))
-    const ahead = onWay(way, Math.min(end, to + 18))
-    if (apart(behind, ahead) > 2) heading = headingTo(behind, ahead)
-  } else {
-    aimFar = -1
-    aim = { lat: p.lat + lead * Math.cos(heading * RAD) / M_PER_DEG, lon: p.lon + lead * Math.sin(heading * RAD) / (M_PER_DEG * Math.cos(p.lat * RAD)) }
-  }
-  if (!seen) return                                    // another screen is up
-  // Standing still or creeping, GPS does not know which way the car points: keep the last heading. Small
-  // wobbles are not worth turning for either.
-  const known = way && following ? p.speed > 0.8 : p.speed > 2.5
-  if (facing < 0 || (known && Math.abs(swing(facing, heading)) > 2)) facing = heading
-  heading = facing
-  for (const i of [0, 1]) { slide(i, aim); turnTo(i, facing) }
-  if (plain && laid[front]) plainPrint.update(p => { p.n++ })
-  restock(p, heading)
-}
-
-let facing = -1                    // the heading that is up on the map
-let scale = NEAR
-let scaleAt = 0
-
-/** Has the next sheet drawn before the one in the window runs out, or when the route or the zoom changed. */
-function restock(p: Fix, heading: number): void {
-  if (!aim || laying || swapping) return
-  const turn = way?.turns.find(t => way!.far[t.at] > far + 6)
-  const close = way && turn && far >= 0 ? way.far[turn.at] - far < 500 : false
-  const want = p.speed > (scale === WIDE ? 20 : 25) && !close ? WIDE : NEAR
-  if (want !== scale && Date.now() - scaleAt > 8000) { scale = want; scaleAt = Date.now() }
-  const now = laid[front]
-  const k = scale * ZOOM
-  if (now) {
-    // Time left on this sheet: drawing the next one takes a few seconds.
-    const reach = apart(now.at, aim) / (now.scale * ZOOM) + p.speed * 4 / (now.scale * ZOOM)
-    const old = Date.now() - laidAt
-    const fresh = Math.abs(swing(heading, now.base)) < FRESH
-    if (now.scale === scale && now.way === way && fresh && reach < ROOM && (now.streets || old < timing.again)) return
-    if (now.scale === scale && now.way === way && old < (fresh ? timing.least : timing.least / 2)) return
-  }
-  laidAt = Date.now()
-  // The middle of the sheet goes ahead of the car, so it lasts longer.
-  const ahead = p.speed > 2 ? ROOM * k * 0.75 : 0
-  const at = way && far >= 0 && strays === 0 ? along(way, aimFar, ahead)
-    : { lat: aim.lat + ahead * Math.cos(heading * RAD) / M_PER_DEG, lon: aim.lon + ahead * Math.sin(heading * RAD) / (M_PER_DEG * Math.cos(aim.lat * RAD)) }
-  void lay(at, scale, Math.max(0, aimFar), heading)
-}
-let laidAt = 0
-
-/** The spot on the route this far from the car as the crow flies (a winding road covers less ground). */
-function along(w: Way, from: number, reach: number): Spot {
-  const here = onWay(w, from)
-  let best = here
-  for (let d = 0; d <= reach * 2; d += Math.max(5, reach / 20)) {
-    const s = onWay(w, from + d)
-    if (apart(here, s) > reach) break
-    best = s
-  }
-  return best
-}
-
-/** Only move the map while the home screen is up; the words keep up regardless. */
-export function setSeen(on: boolean): void {
-  if (seen === on) return
-  seen = on
-  if (on && fix && trip && !done) draw(fix)
+/** Puts the next turn on the lens. While the car is off the route, the last one stays. */
+function draw(): void {
+  if (!way || far < 0 || strays > 0) return
+  const next = way.turns.find(t => way!.far[t.at] > far + 6) ?? way.turns[way.turns.length - 1]
+  const left = next ? way.far[next.at] - far : way.far[way.far.length - 1] - far
+  say(distanceText(Math.max(0, left), way.miles), next?.arrow === 'end' || !next ? trip?.name ?? '' : next.road, next ? next.arrow : 'end')
 }
 
 // ---- Finding a place ------------------------------------------------------------------------------
@@ -547,7 +296,3 @@ export async function places(words: string): Promise<{ found: Place[]; miles: bo
   }
   return navFind(words, here)
 }
-
-/** For the simulation: what is on a sheet, and where the map is heading. */
-export function sheetAt(i: number): { at: Spot; base: number; scale: number } | undefined { return laid[i] }
-export function aimAt(): Spot | undefined { return aim }

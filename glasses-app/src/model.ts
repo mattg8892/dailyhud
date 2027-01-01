@@ -4,7 +4,7 @@ import { roughPlace } from './weather'
 import { hushAloud, sayAloud } from './link'
 import { earLevel, startRecording, type Recording } from './recorder'
 import { alertDone, askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, navStart, type Place, type Draft, type Hub, type Message, type Task } from './link'
-import { distanceText, endTrip, guide, onGuide, places, setSeen, setTrip, tripName } from './trip'
+import { distanceText, endTrip, guide, onGuide, places, setTrip, tripName } from './trip'
 
 export const CANNED = [
   'Yes',
@@ -68,11 +68,13 @@ function say(text: string): void {
   const mine = ++aloudRun
   aloud = text
   aloudEnd = 0
+  if (hands && route() === 'answer') paintAnsNext()       // Stop, from the first moment
   sayAloud(text).then(spoken => {
     if (mine !== aloudRun) return
     aloudEnd = spoken ? Date.now() : 0
     if (!spoken) aloud = ''
-    else if (route() === 'answer' || route() === 'offer') awake()       // the time to answer starts now
+    else { heardOut = true; readDue = 0 }
+    if (spoken && (route() === 'answer' || route() === 'offer')) awake()       // the time to answer starts now
   }).catch(() => { if (mine === aloudRun) { aloud = ''; aloudEnd = 0 } })
 }
 
@@ -86,6 +88,22 @@ export function hush(): void {
 
 /** What was being read aloud at this moment, or ''. */
 export function aloudAt(at: number): string { return aloud && (!aloudEnd || at < aloudEnd + 400) ? aloud : '' }
+
+// With voice control on, the mic is off while Claude is answering: until it has been read aloud, or for as
+// long as it takes to read, because anything said meanwhile (reading it out to someone, say) is not for Claude.
+export const reading = { baseMs: 1000, wordMs: 400 }
+let readDue = 0
+let heardOut = false               // it was read aloud to the end: no need to wait for the eyes as well
+let earLive = false
+export function deaf(): boolean {
+  if (!hands) return false
+  if (aloudAt(Date.now())) return true
+  return route() === 'answer' && (thinking || Date.now() < readDue || ansMoving())
+}
+/** A long answer is still scrolling by. */
+function ansMoving(): boolean { return talking && !heardOut && route() === 'answer' && (scrollTimer !== undefined || mover !== undefined) }
+/** A press would only move to the next page: that is left alone. */
+function stoppable(): boolean { return deaf() && route() === 'answer' && (thinking || flowing() || ansPage >= ansPages.length - 1) }
 
 let told = ''                     // the last short message, for a conversation to pick up on
 function tell(message: string): void {
@@ -216,7 +234,6 @@ function paint(): void {
 /** Call after any change of screen: the highlight starts on the first (main) button. */
 export function enter(start = 0): void {
   screenAt = Date.now()
-  setSeen(route() === 'home')
   selected = start
   mainButton = start
   paint()
@@ -263,10 +280,18 @@ export function run(screen: Route, i: number): void {
 }
 
 /** A crown press: the highlighted button, or the main button under built-in focus. */
+/** A second press right after closing the dashboard was meant for the X, not for opening it again. */
+export const again = { ms: 2500 }
+let closedAt = 0
+/** The X on the dashboard is highlighted. */
+export function onClose(): boolean { return route() === 'dash' && selected === 6 }
 export function press(): void {
+  const was = route()
+  if (was === 'home' && Date.now() - closedAt < again.ms) return
   pressed()
   awake()
-  run(route(), builtInFocus.get() ? mainButton : selected)
+  run(was, builtInFocus.get() ? mainButton : selected)
+  if (was === 'dash' && route() === 'home') closedAt = Date.now()
 }
 
 // ---- Collapsed and expanded ---------------------------------------------------
@@ -283,7 +308,7 @@ function awake(): void {
   if (route() === 'home' || onCard()) return     // the card takes itself down
   idle = setTimeout(() => {
     // Never shrink mid-sentence, mid-send, or while the phone is ringing.
-    if (listening || earUp || sending || thinking || transcribing || route() === 'call') awake()
+    if (listening || earUp || sending || thinking || transcribing || route() === 'call' || deaf()) awake()
     else {
       const waiting = route() === 'offer'
       collapse()
@@ -1970,6 +1995,9 @@ let earSince = 0
 export function onEarFinish(then: () => void): void { earFinish = then }
 let offerGoesOn = false
 const TALK_TITLE = 'Claude  ·  say "that is all" to end'
+const DEAF_TITLE = 'Claude  ·  mic off, press to stop'
+/** What to call it: the mic is only said to be on when it is. */
+function headline(): string { return ansHead === TALK_TITLE && !(earLive && !deaf()) ? DEAF_TITLE : ansHead }
 
 /** Back to the conversation, with something short from this app instead of from Claude. */
 function talkOn(text: string): void {
@@ -1977,6 +2005,7 @@ function talkOn(text: string): void {
   talking = true
   enter()
   showAnswer(TALK_TITLE, text)
+  readDue = 0                                 // a few words from this app: nothing to wait for
   say(text)
 }
 /** True while the mic is needed for dictating, or a dictation is being worked out. */
@@ -2011,6 +2040,14 @@ function liveLine(draw: () => void): void {
 /** Everything a spoken command can set off, besides the buttons on screen. */
 export const spoken = {
   start(): void { ready = []; awake() },
+  /** Voice control says whether its mic is open. The title and the first button go by that. */
+  ear(open: boolean): void {
+    const was = earLive
+    earLive = open
+    if (route() !== 'answer' || thinking || ansHead !== TALK_TITLE) return
+    if (open !== was) { put(ansTitle, pageTitle()); if (open) awake() }
+    paintAnsNext()
+  },
   listening(): boolean { return earUp && route() === 'dictate' },
   /** Brings up the listening screen, over whatever is there. */
   earOpen(): void {
@@ -2033,7 +2070,7 @@ export const spoken = {
   earWords(words: string): void { if (earUp) liveLine(() => { if (earUp) { put(dictText, lastWords(words) || 'Go ahead.'); awake() } }) },
   /** In a conversation the answer stays up: what is being said shows in the line above it. */
   talkWords(words: string): void {
-    if (route() === 'answer') liveLine(() => { if (route() === 'answer' && !thinking) put(ansTitle, words ? `“${words.length > 40 ? `…${words.slice(-39)}` : words}”` : ansHead) })
+    if (route() === 'answer') liveLine(() => { if (route() === 'answer' && !thinking) put(ansTitle, words ? `“${words.length > 40 ? `…${words.slice(-39)}` : words}”` : headline()) })
     else if (words && route() === 'offer') flash(clip(words, 46), 2500)
   },
   /** Takes it down again: back to what was under it, as if nothing had happened. */
@@ -2727,6 +2764,7 @@ function openScrollTest(): void {
 
 function openAsk(): void {
   stopFollow()
+  hush()
   listenContext = ''
   followUp = false
   convo = undefined
@@ -2748,16 +2786,24 @@ let ansFull = ''
 function showAnswer(title: string, text: string): void {
   ansHead = title
   ansFull = text
+  heardOut = false
   ansPages = screens(text)
   ansPage = 0
+  readDue = talking && !thinking ? Date.now() + readMs(ansPages[0]) : 0
   paintAnswer()
   autoScroll(true)
   paintAnsNext()                                // now that it is known whether it all fits
 }
 
-function paintAnswer(): void {
+function readMs(text: string): number { return reading.baseMs + text.split(/\s+/).filter(w => w).length * reading.wordMs }
+
+function pageTitle(): string {
   const n = ansPages.length
-  put(ansTitle, n > 1 && scrollSec() <= 0 ? `${ansHead}  ·  page ${ansPage + 1}/${n}` : ansHead)
+  return n > 1 && scrollSec() <= 0 ? `${headline()}  ·  page ${ansPage + 1}/${n}` : headline()
+}
+
+function paintAnswer(): void {
+  put(ansTitle, pageTitle())
   put(ansText, ansPages[ansPage])
   paintAnsNext()
 }
@@ -2765,11 +2811,21 @@ function paintAnswer(): void {
 /** Read on while there is more to read, then Close. */
 function paintAnsNext(): void {
   const more = flowing() ? scrolled < scrollEnd : ansPage < ansPages.length - 1
-  put(ansNext, thinking ? 'Wait' : more ? 'Read on' : 'Close')
+  put(ansNext, stoppable() ? 'Stop' : thinking ? 'Wait' : more ? 'Read on' : 'Close')
 }
 
 function answerMore(): void {
   stopFollow()                                    // a press means "I am reading": do not open the mic on me
+  if (ansNext.get() === 'Stop') {
+    // The one way to cut it short with the mic off. The answer stays, and the mic comes back.
+    if (thinking) { collapse(); return }
+    hush()
+    stopScroll()
+    readDue = 0
+    aloud = ''
+    paintAnsNext()
+    return
+  }
   if (thinking) {
     tell('Still thinking…')
     return
@@ -2782,6 +2838,7 @@ function answerMore(): void {
     return
   }
   if (ansPage < ansPages.length - 1) ansPage++
+  if (talking) readDue = Date.now() + readMs(ansPages[ansPage])
   paintAnswer()
   autoScroll()
 }
@@ -2851,6 +2908,8 @@ async function submitAsk(question: string): Promise<void> {
     // Claude could tell it was said to someone else: back to what was on screen, without a word.
     screenAt = Date.now()
     showAnswer(talking ? TALK_TITLE : title, before || 'Go ahead.')
+    stopScroll()
+    readDue = 0                               // it has been read already
     awake()
     return
   }

@@ -5,7 +5,7 @@ export const phone = {
   up: true, heard: '', ask: { state: 'done', answer: 'ok' } as Record<string, unknown>, v: 1, addFail: '', eventFail: '', today: ['3:00 PM  Dentist'] as string[], tomorrow: ['All day  Trash day', '10:30 AM  Brunch'] as string[],
   messages: [] as Array<Record<string, unknown>>, tasks: [] as Array<{ id: string; title: string; label: string; today: boolean; urgent?: boolean }>, audio: 0,
   nav: undefined as undefined | { distance: string; turn: string; arrive: string; arrow?: string; road?: string },
-  trip: undefined as undefined | Record<string, unknown>, places: [] as unknown[], route: undefined as unknown, routeFail: '', roads: [] as number[][],
+  trip: undefined as undefined | Record<string, unknown>, places: [] as unknown[], route: undefined as unknown, routeFail: '',
   alerts: [] as Array<{ id: string; app: string; text: string }>,
   people: [{ id: '7', name: 'Sam' }], call: { ringing: false, who: '', since: 0, canAnswer: true, canDecline: true },
   said: [] as string[], talks: false, sayMs: 1500, hushes: 0,
@@ -38,7 +38,6 @@ function handle(q: Record<string, any>): Record<string, unknown> | Promise<unkno
     case 'navStart': phone.trip = { id: ++trips, name: q.name, lat: q.lat, lon: q.lon }; return { ok: true }
     case 'navStop': phone.trip = undefined; return { ok: true }
     case 'navRoute': return phone.routeFail ? { ok: false, error: phone.routeFail } : { ok: true, miles: true, route: phone.route }
-    case 'navRoads': return { ok: true, roads: phone.roads }
     case 'reply': case 'ignore': phone.messages = phone.messages.filter(m => m.key !== q.key); return { ok: true }
     case 'audio': phone.audio++; return { ok: true }
     case 'heard': return phone.hearFail ? { ok: true, state: 'error', answer: '', detail: phone.hearFail } : { ok: true, state: 'done', answer: phone.heard, detail: '' }

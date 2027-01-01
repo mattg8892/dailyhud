@@ -15,7 +15,6 @@ import java.util.Locale;
 final class Trip {
 
     private static final long FORGET_MS = 30 * 60_000;      // the glasses stopped asking this long ago
-    private static final Roads roads = new Roads(Web::get);
     private static int count;
     private static String name = "";
     private static double lat;
@@ -114,9 +113,6 @@ final class Trip {
                     }
                     return out.put("route", tomtom(app).route(a, b, in.optInt("heading", -1), toLat, toLon)).put("miles", miles());
                 }
-                case "navRoads":
-                    synchronized (Trip.class) { seenAt = System.currentTimeMillis(); }
-                    return out.put("roads", roads.around(a, b, Math.max(100, Math.min(2500, in.optInt("reach", 600))), in.optBoolean("wide", false), Math.max(1, Math.min(20, in.optDouble("fine", 2)))));
                 default:
                     return new JSONObject().put("ok", false).put("error", "Unknown request");
             }

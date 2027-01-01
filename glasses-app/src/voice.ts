@@ -6,7 +6,7 @@
 // Whatever is heard is turned into words on the phone itself. Only what follows "Hey Claude" (or an answer
 // to Claude's own question) goes on to Claude; everything else is dropped on the spot.
 import { state, storage } from 'rapp'
-import { aloudAt, collapse, confirmTitle, confirmYes, flash, hush, micBusy, onEarFinish, run, screen, screenSince, setHands, spoken, type Route } from './model'
+import { aloudAt, collapse, confirmTitle, confirmYes, deaf, flash, hush, micBusy, onEarFinish, run, screen, screenSince, setHands, spoken, type Route } from './model'
 import { liveWords, openEar, QUIET_MS, wordsIn, type Speech, type Words } from './recorder'
 
 export const voiceLabel = state('Voice control: off')
@@ -439,7 +439,7 @@ export function isEcho(text: string, at: number): boolean {
 }
 
 function changed(t: Take): void {
-  if (t.over || !on) return
+  if (t.over || !on || deaf()) return
   if (lesson) return
   if (isEcho(t.words.text(), t.s.at)) { if (spoken.talk().on) spoken.talkWords(''); return }
   if (t.mine || spoken.talk().on || afterWake(t.words.text()) !== undefined) hush()        // talking over it stops it
@@ -552,6 +552,7 @@ function finish(t: Take): void {
 
 function settle(t: Take, text: string): void {
   if (lesson) { learn(text); return }
+  if (deaf()) return                          // said while Claude was busy answering
   if (text && isEcho(text, t.s.at)) { if (spoken.talk().on) spoken.talkWords(''); if (spoken.listening() && !cur) wait(); return }
   const rest = said(t, text) ?? (t.mine ? t.rest : undefined)
   if (rest === undefined) {
@@ -591,9 +592,10 @@ async function open(): Promise<void> {
         voiceStatus.set(`Voice control: the mic stopped (${why}). Trying again.`)
       },
     })
-    if (!on || micBusy()) { await shutter(); close = undefined; return }
+    if (!on || micBusy() || deaf()) { await shutter(); close = undefined; return }
     close = shutter
-    voiceStatus.set(`Voice control: listening. Say "${wakeName()}".`)
+    spoken.ear(true)
+    if (!voiceStatus.get().startsWith('Voice control: listening.')) voiceStatus.set(`Voice control: listening. Say "${wakeName()}".`)
   } catch (error) {
     waitUntil = Date.now() + pace.retryMs * Math.min(10, ++fails)
     voiceStatus.set(`Voice control: ${String((error as Error)?.message ?? error)}`)
@@ -613,8 +615,13 @@ async function shut(): Promise<void> {
 /** Keeps the ear open whenever it should be, and out of the way while something is being dictated. */
 function check(): void {
   if (opening) return
-  const want = on && !blocked && !micBusy()
-  if (!want) { if (close) void shut(); return }
+  const want = on && !blocked && !micBusy() && !deaf()
+  spoken.ear(want && close !== undefined)
+  if (!want) {
+    if (cur && deaf()) letGo(cur)
+    if (close) void shut()
+    return
+  }
   if (!close && Date.now() >= waitUntil) void open()
 }
 

@@ -1,4 +1,4 @@
-import { Column, Custom, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
+import { Column, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
   BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmScroller, confirmText, confirmTitle, offerScroller,
   confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
@@ -8,8 +8,6 @@ import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pv
 import { noteKey } from './crown'
 import { hint, hintOn, pressed } from './model'
 import { micDot } from './voice'
-import { drawPlain, drawSheet } from './map'
-import { GLIDE_MS, MARKER, SHEET, WINDOW, ZOOM, mapOn, plainOn, plainPrint, prints, sheetOn, slideX, slideY, turns } from './trip'
 
 const FULL = Dimension.percent(1.0)
 
@@ -124,51 +122,12 @@ function TopLine(line: State<string> = cornerLine): UI {
   ])
 }
 
-// One sheet of the mini map. It is drawn once; the glasses slide it along by themselves.
-function Sheet(i: 0 | 1): UI {
-  return Stack({}, [
-    Stack({}, [
-      Custom({ bind: prints[i], draw: ({ canvas, rect, context }) => { if (rect && context.n > 0) drawSheet(canvas, rect, i) } })
-        .style({ width: SHEET, height: SHEET })
-        .animate({ translateX: slideX[i], translateY: slideY[i] }, { duration: GLIDE_MS, easing: 'linear' }),
-    ]).style({ width: SHEET, height: SHEET }).animate({ rotation: turns[i] }, { duration: GLIDE_MS, easing: 'linear' }),
-  ]).style({ width: SHEET, height: SHEET }).animate({ opacity: sheetOn[i] }, { duration: 200, easing: 'linear' })
-}
-
-function Black(x: number, y: number, width: number, height: number): UI {
-  return Stack({}, []).style({ width, height, background: BLACK, layoutGravity: 'topStart', translateX: x, translateY: y })
-}
-
-// The mini map, top right. The sheets turn about the marker so the way ahead is always up. They are
-// larger than the window, and black (which this lens does not light at all) covers what sticks out.
-function MiniMap(): UI {
-  const right = WINDOW.x + WINDOW.w
-  const bottom = WINDOW.y + WINDOW.h
-  return Stack({ gravity: 'topStart' }, [
-    Stack({}, [
-      Stack({}, [
-        Stack({}, [Sheet(0), Sheet(1)]).style({ width: SHEET, height: SHEET }),
-      ]).style({ width: SHEET, height: SHEET, scaleX: ZOOM, scaleY: ZOOM }),
-    ]).style({ width: SHEET, height: SHEET, layoutGravity: 'topStart', translateX: MARKER.x - SHEET / 2, translateY: MARKER.y - SHEET / 2 }),
-    Custom({ bind: plainPrint, draw: ({ canvas, rect, context }) => { if (rect && context.n > 0) drawPlain(canvas, rect) } })
-      .style({ width: WINDOW.w, height: WINDOW.h, layoutGravity: 'topStart', translateX: WINDOW.x, translateY: WINDOW.y, opacity: plainOn }),
-    Black(0, 0, WINDOW.x, 220),
-    Black(right, 0, 540 - right, 220),
-    Black(WINDOW.x, 0, WINDOW.w, WINDOW.y),
-    Black(WINDOW.x, bottom, WINDOW.w, 220 - bottom),
-    Image({ res: '@map-frame.svg' }).style({ width: WINDOW.w, height: WINDOW.h, layoutGravity: 'topStart', translateX: WINDOW.x, translateY: WINDOW.y }),
-    Image({ res: '@map-me.svg' }).style({ width: 22, height: 22, layoutGravity: 'topStart', translateX: MARKER.x - 11, translateY: MARKER.y - 11 }),
-  ]).style({ width: 540, height: 220, opacity: mapOn })
-}
-
 // Collapsed. Almost all of the lens stays dark: one centered line at the top with the time, date,
 // temperature and battery, then a bell with a count when texts are waiting. There are no buttons
 // here; a press opens the dashboard.
-// Directions take the two top corners: arrow, distance and road on the left, the mini map on the right.
-// The middle stays clear, with just the clock on top.
+// Directions take the top left corner: arrow, distance and road. The rest stays clear, with just the clock on top.
 function Home(): UI {
   return Stack({ gravity: 'topStart' }, [
-    MiniMap(),
     Column({ align: 'center' }, [
       TopLine(homeLine),
       Space(8),
@@ -183,8 +142,8 @@ function Home(): UI {
         Text({ str: navDistance, maxLines: 1, gravity: 'centerStart' }).style({ width: 112, height: 48, fontSize: 30, textColor: GREEN }),
       ]),
       Space(4),
-      Text({ str: navRoad, maxLines: 3 }).style({ width: 168, height: 70, fontSize: 18, textColor: DIM }),
-    ]).style({ width: 184, height: 150, padding: { left: 16, top: 6, right: 0, bottom: 0 } }),
+      Text({ str: navRoad, maxLines: 3 }).style({ width: 300, height: 70, fontSize: 18, textColor: DIM }),
+    ]).style({ width: 316, height: 150, padding: { left: 16, top: 6, right: 0, bottom: 0 } }),
   ]).style({ width: FULL, height: FULL, background: BLACK })
 }
 

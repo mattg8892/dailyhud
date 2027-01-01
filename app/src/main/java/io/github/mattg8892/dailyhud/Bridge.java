@@ -49,7 +49,6 @@ import java.util.concurrent.Executors;
  *   {"t": key, "op": "navFind", "q": "...", "lat": n, "lon": n}      places that match, nearest first
  *   {"t": key, "op": "navStart", "name": "...", "lat": n, "lon": n}  and "navStop"
  *   {"t": key, "op": "navRoute", "id": tripId, "lat": n, "lon": n, "heading": n}
- *   {"t": key, "op": "navRoads", "lat": n, "lon": n, "reach": meters, "wide": false, "fine": meters}
  *   {"t": key, "op": "wait", "v": n}             answers as soon as something changes (a new text, a call), or after 25 s
  */
 final class Bridge {
@@ -247,7 +246,7 @@ final class Bridge {
                 if (step != null) out.put("nav", new JSONObject().put("distance", step.distance).put("turn", step.turn).put("arrive", step.arrive).put("arrow", step.arrow).put("road", step.road));
                 return out;
             }
-            case "navFind": case "navStart": case "navStop": case "navRoute": case "navRoads":
+            case "navFind": case "navStart": case "navStop": case "navRoute":
                 return Trip.handle(app, op, in);
             case "alertDone":
                 Alerts.done(in.optString("id", ""));

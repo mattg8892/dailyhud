@@ -4,7 +4,7 @@ import { keysSeen } from './crown'
 import { dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
 import { updateWeather } from './weather'
 import { saveWake, teach, teachLine, toggleVoice, voiceHelp, voiceLabel, voiceStatus, wakeName, wakeText } from './voice'
-import { mapLabel, toggleMap, tripStatus } from './trip'
+import { tripStatus } from './trip'
 
 const FULL = Dimension.percent(1.0)
 
@@ -91,7 +91,7 @@ export class PhoneScene extends UIScene {
         Space(10),
         Text({ str: voiceHelp }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(6),
-        Text({ str: 'It keeps the glasses\' mic open, so their battery will run down faster. What it hears is turned into words on your phone and dropped. Only what follows the wake words is sent to Claude, and then everything said until the conversation ends: with "that is all", or after a minute and a half of quiet.' })
+        Text({ str: 'It keeps the glasses\' mic open, except while Claude is answering: then the mic is off, and a press of the crown stops the answer. Having it open means their battery will run down faster. What it hears is turned into words on your phone and dropped. Only what follows the wake words is sent to Claude, and then everything said until the conversation ends: with "that is all", or after a minute and a half of quiet.' })
           .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'Dashboard style' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
@@ -107,13 +107,6 @@ export class PhoneScene extends UIScene {
         Style(4),
         Space(4),
         Text({ str: 'Tap one and it comes up on the glasses. Turn the crown there to see the previews.' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
-        Space(20),
-        Text({ str: 'Directions' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
-        Space(6),
-        Button({ label: mapLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 })
-          .onClick(() => { void toggleMap() }),
-        Space(4),
-        Text({ str: 'Leave it on smooth. If the mini map looks blurry, cut off or jumpy, try plain.' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'The orb' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
         Space(6),

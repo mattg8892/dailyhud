@@ -113,12 +113,12 @@ final class Setup {
         else note(c, "Do step 1 first.");
 
         boolean way = TomTomKey.isSet(a);
-        c = card("8. Directions with a mini map", way, way ? "Ready. Press Claude on the glasses and say \"take me to\" and a place, or use the Go tab here." : "Turn-by-turn directions with a mini map on the glasses. Needs your own free TomTom key, and Claude (step 4) to start them by voice.");
+        c = card("8. Directions", way, way ? "Ready. Press Claude on the glasses and say \"take me to\" and a place, or use the Go tab here." : "Turn-by-turn directions on the glasses. Needs your own free TomTom key, and Claude (step 4) to start them by voice.");
         if (!Trip.to().isEmpty()) {
             note(c, "Navigating to " + Trip.to() + ".");
             add(c, "End directions", true, () -> { if (Trip.stop()) Bridge.changed(); redraw.run(); });
         }
-        note(c, "What is sent: where you are and where you are going, to TomTom, for the route. The streets on the mini map come from OpenFreeMap, which can tell roughly what area you are in or looking at. On the Go tab, location is optional and only used while that screen is open. "
+        note(c, "What is sent: where you are and where you are going, to TomTom, for the route. The map on the Go tab comes from OpenFreeMap, which can tell roughly what area you are looking at. There, location is optional and only used while that screen is open. "
                 + "The glasses app also needs location allowed in the RayNeo app. Follow the road, the signs and your car first.");
         if (way) {
             add(c, "Change key", false, this::enterTomTom);
@@ -129,7 +129,7 @@ final class Setup {
         }
 
         boolean maps = MapsWatch.on(a);
-        c = card("9. Google Maps directions (backup)", maps, maps ? "On. Start directions in Google Maps and the next turn shows on the glasses, without a map. While DailyHUD's own directions run, these stay off the glasses." : "Shows the next turn and the distance to it on the glasses while Google Maps is navigating. No mini map.");
+        c = card("9. Google Maps directions (backup)", maps, maps ? "On. Start directions in Google Maps and the next turn shows on the glasses. While DailyHUD's own directions run, these stay off the glasses." : "Shows the next turn and the distance to it on the glasses while Google Maps is navigating.");
         note(c, "It can run a moment behind and depends on how Google Maps words things. Follow the road, the signs and your car first.");
         if (access) add(c, maps ? "Turn off" : "Turn on", !maps, () -> { MapsWatch.set(a, !maps); redraw.run(); });
         else note(c, "Do step 1 first.");
@@ -176,9 +176,9 @@ final class Setup {
         note(about, "DailyHUD " + Updates.installed(a) + (updateLine.isEmpty() ? "" : "\n" + updateLine));
         add(about, "Check for a new version", false, () -> Updates.check(a, true, line -> { updateLine = line; redraw.run(); }));
         note(about, "Your tasks and key stay on this phone. The developer has no server and gets nothing. "
-                + "DailyHUD talks to Anthropic when you use Claude or dictate with a key saved, to TomTom and OpenFreeMap while its own directions are in use, and to GitHub once a day to see if there is a new version. "
+                + "DailyHUD talks to Anthropic when you use Claude or dictate with a key saved, to TomTom while its own directions are in use, to OpenFreeMap while the Go map is open, and to GitHub once a day to see if there is a new version. "
                 + "The glasses app gets the temperature from Open-Meteo, using your rough location. Your phone's speech recognizer may use its maker's service.");
-        note(about, "Mini map: OpenFreeMap © OpenMapTiles. Data from OpenStreetMap. Directions: © TomTom.");
+        note(about, "Map: OpenFreeMap © OpenMapTiles. Data from OpenStreetMap. Directions: © TomTom.");
         note(about, "Deleting this app deletes its tasks.");
         note(about, "An independent project. Not made or endorsed by RayNeo or Anthropic.");
         list.addView(about, Ui.wide(a, 12));

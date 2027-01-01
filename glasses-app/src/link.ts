@@ -306,13 +306,6 @@ export async function navRoute(id: number, at: { lat: number; lon: number }, hea
   return { ...reply.route, miles: reply.miles !== false }
 }
 
-/** Streets around a spot: [size, x, y, x, y, …] in meters east and north of it. */
-export async function navRoads(at: { lat: number; lon: number }, reach: number, wide: boolean, fine: number): Promise<number[][]> {
-  const reply = await call({ op: 'navRoads', lat: at.lat, lon: at.lon, reach: Math.round(reach), wide, fine }, 25000) as Reply & { roads?: number[][] }
-  if (!reply.ok) throw new LinkError('refused', reply.error ?? 'No map')
-  return reply.roads ?? []
-}
-
 export async function callAction(action: 'answer' | 'decline'): Promise<void> {
   const reply = await call({ op: 'call', action })
   if (!reply.ok) throw new LinkError('refused', reply.error ?? 'Could not do that')

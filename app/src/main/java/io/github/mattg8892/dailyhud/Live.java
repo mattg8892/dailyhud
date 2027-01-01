@@ -42,7 +42,6 @@ final class Live {
 
     private final Context app;
     private final String id;
-    private final String expect;
     private final ByteArrayOutputStream all = new ByteArrayOutputStream();
     private String settled = "";               // stretches the recognizer has finished with
     private String guess = "";                 // what it makes of the one it is on
@@ -51,6 +50,8 @@ final class Live {
     private String kept = "";                  // words from before the recognizer was started again
     private int from;                         // where in the sound this try starts
     private boolean ended;
+    private boolean broken;                    // it stopped at a pause and was started again: a word may have slipped between
+    private final ArrayList<String> lean;      // words it may expect
     private boolean finished;
     private int tries;
     // The try that is running. Only the newest one counts.
@@ -58,7 +59,17 @@ final class Live {
     private SpeechRecognizer recognizer;
     private ParcelFileDescriptor ear;
 
-    private Live(Context app, String id, String expect) { this.app = app; this.id = id; this.expect = expect; }
+    /** What the glasses app asks for when it is a dictation: nobody is expected to say commands there. */
+    static final String DICTATION = "*";
+
+    private Live(Context app, String id, String expect) {
+        this.app = app;
+        this.id = id;
+        if (DICTATION.equals(expect)) {
+            lean = new ArrayList<>();
+            try { for (People.Person p : People.list(app)) lean.add(p.name); } catch (RuntimeException ignored) { /* contacts not allowed */ }
+        } else lean = Transcriber.expecting(expect);
+    }
 
     /** One piece of sound. Answers {text, final}. With `end` it waits a moment for the last word on it. */
     static JSONObject take(Context app, String id, String base64, boolean end, boolean drop, String expect) throws Exception {
@@ -108,7 +119,7 @@ final class Live {
             if (left <= 0) break;
             wait(left);
         }
-        JSONObject out = new JSONObject().put("ok", problem.isEmpty()).put("text", words()).put("final", finished).put("others", new org.json.JSONArray(others));
+        JSONObject out = new JSONObject().put("ok", problem.isEmpty()).put("text", words()).put("final", finished).put("whole", !broken).put("others", new org.json.JSONArray(others));
         if (!problem.isEmpty()) out.put("error", problem);
         if (waitMs > 0 && !finished) close();              // it took too long: the words so far will have to do
         return out;
@@ -185,6 +196,7 @@ final class Live {
             /** It thinks it is done, usually at a pause. When the speaker is not, the rest is listened to as well. */
             private void over() {
                 if (ended) { finish(); return; }
+                broken = true;
                 if (!words().equals(kept)) {
                     kept = words();
                     from = all.size();
@@ -244,7 +256,7 @@ final class Live {
                     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE)
                     .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
-                    .putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, Transcriber.expecting(expect)));
+                    .putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, lean));
             writer.start();
         } catch (RuntimeException e) {
             fail("could not start the recognizer (" + e.getClass().getSimpleName() + ")");

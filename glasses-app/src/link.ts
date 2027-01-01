@@ -36,6 +36,11 @@ export async function setKey(key: string): Promise<void> {
 }
 
 function encode(text: string): Uint8Array {
+  // Nearly everything is plain letters, sound above all: one byte each, with nothing to work out.
+  const plain = new Uint8Array(text.length)
+  let n = 0
+  for (; n < text.length; n++) { const c = text.charCodeAt(n); if (c >= 0x80) break; plain[n] = c }
+  if (n === text.length) return plain
   const out: number[] = []
   for (let i = 0; i < text.length; i++) {
     let c = text.charCodeAt(i)
@@ -234,14 +239,18 @@ export async function waitChange(seen: number): Promise<number> {
   return typeof reply.v === 'number' ? reply.v : seen
 }
 
+let had: { hub: Hub; v: number } | undefined
+
 export async function hub(): Promise<Hub> {
-  const reply = await call({ op: 'hub' })
+  let reply: Reply & { v?: number; same?: boolean }
+  try { reply = await call({ op: 'hub', ...(had ? { v: had.v } : {}) }) } catch (error) { had = undefined; throw error }
+  if (reply.ok && reply.same && had) return had.hub          // nothing new on the phone
   if (!reply.ok && reply.error === 'Unknown request') {      // older phone app: texts only
     const basic = await list()
     return { ...NOTHING, ...basic, full: false }
   }
   if (!reply.ok) throw new LinkError('refused', reply.error ?? 'refused')
-  return {
+  const now: Hub = {
     access: reply.access === true,
     messages: reply.messages ?? [],
     call: reply.call ?? NOTHING.call,
@@ -255,6 +264,8 @@ export async function hub(): Promise<Hub> {
     trip: reply.trip,
     full: true,
   }
+  had = typeof reply.v === 'number' ? { hub: now, v: reply.v } : undefined
+  return now
 }
 
 export async function taskDone(id: string): Promise<void> {
@@ -335,6 +346,24 @@ export async function askState(): Promise<{ state: string; answer: string; draft
   return { state: reply.state ?? 'idle', answer: reply.answer ?? '', draft: reply.draft }
 }
 
+/** Waits until there is more of the answer than `seen` letters, or it is done. */
+export async function askWait(seen: number): Promise<{ state: string; answer: string; draft?: Draft }> {
+  const reply = await call({ op: 'askWait', n: seen }, 20000)
+  if (reply.ok) return { state: reply.state ?? 'idle', answer: reply.answer ?? '', draft: reply.draft }
+  if (reply.error !== 'Unknown request') throw new LinkError('refused', reply.error ?? 'Could not check')
+  await new Promise<void>(resolve => setTimeout(resolve, 250))       // an older phone app: ask now and then
+  return askState()
+}
+
+/** A question is coming: the phone app gets its connection to Claude ready meanwhile. */
+export function warm(): void { void call({ op: 'warm' }).catch(() => undefined) }
+
+/** Dictated words made neat by Claude, or as they were. */
+export async function tidy(text: string): Promise<string> {
+  const reply = await call({ op: 'tidy', text }, 9000)
+  return reply.ok && reply.answer ? reply.answer : text
+}
+
 /** One piece of a recording, for the phone app to transcribe. */
 export async function sendAudio(id: string, seq: number, data: string): Promise<void> {
   const reply = await call({ op: 'audio', id, seq, d: data }, 6000)
@@ -347,10 +376,10 @@ export async function startTranscribe(id: string, parts: number, local = false, 
 }
 
 /** A piece of speech while it is still going on. Answers with the words so far. */
-export async function livePiece(id: string, data: string, how: { end?: boolean; drop?: boolean; expect: string }): Promise<{ text: string; final: boolean; others: string[] }> {
-  const reply = await call({ op: 'live', id, d: data, ...how }, 6000) as Reply & { text?: string; final?: boolean; others?: string[] }
+export async function livePiece(id: string, data: string, how: { end?: boolean; drop?: boolean; expect: string }): Promise<{ text: string; final: boolean; whole: boolean; others: string[] }> {
+  const reply = await call({ op: 'live', id, d: data, ...how }, 6000) as Reply & { text?: string; final?: boolean; whole?: boolean; others?: string[] }
   if (!reply.ok) throw new LinkError('refused', needsNewPhoneApp(reply, 'Could not listen'))
-  return { text: reply.text ?? '', final: reply.final === true, others: reply.others ?? [] }
+  return { text: reply.text ?? '', final: reply.final === true, whole: reply.whole === true, others: reply.others ?? [] }
 }
 
 export async function heardState(id: string): Promise<{ state: string; text: string; detail: string }> {

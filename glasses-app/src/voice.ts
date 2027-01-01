@@ -8,7 +8,7 @@
 import { state, storage } from 'rapp'
 import { aloudAt, collapse, confirmTitle, confirmYes, deaf, flash, hush, micBusy, onEarFinish, run, screen, screenSince, setHands, spoken, type Route } from './model'
 import { mark, plainError } from './blackbox'
-import { liveWords, openEar, QUIET_MS, wordsIn, type Speech, type Words } from './recorder'
+import { keepMic, liveWords, openEar, QUIET_MS, wordsIn, type Speech, type Words } from './recorder'
 
 export const voiceLabel = state('Voice control: off')
 export const voiceStatus = state('')
@@ -294,7 +294,7 @@ export function command(text: string, here: Route): Act | undefined {
 
 // ---- Listening --------------------------------------------------------------------------------
 
-let close: (() => Promise<void>) | undefined
+let close: ((now?: boolean) => Promise<void>) | undefined
 let opening = false
 let waitUntil = 0
 let fails = 0
@@ -635,6 +635,7 @@ let checker: ReturnType<typeof setInterval> | undefined
 
 export async function setVoice(next: boolean): Promise<void> {
   on = next
+  keepMic.on = next
   setHands(next)
   blocked = ''
   fails = 0

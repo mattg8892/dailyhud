@@ -72,6 +72,9 @@ final class Trip {
         return had;
     }
 
+    /** The glasses are still there, though nothing was new. */
+    static synchronized void seen() { if (active()) seenAt = System.currentTimeMillis(); }
+
     static synchronized JSONObject json() throws Exception {
         if (!active()) return null;
         seenAt = System.currentTimeMillis();              // the glasses are still there

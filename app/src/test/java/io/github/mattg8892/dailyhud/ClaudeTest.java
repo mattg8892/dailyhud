@@ -289,4 +289,57 @@ public class ClaudeTest {
         assertEquals("[not for me]", Claude.ask(f, q("so bring a coat"), tasks()).getString("answer"));
         assertEquals("not taken for a false claim", 1, f.sent.size());
     }
+
+    private static java.io.BufferedReader stream(String... events) {
+        StringBuilder sb = new StringBuilder();
+        for (String e : events) sb.append("event: x\ndata: ").append(e).append("\n\n");
+        return new java.io.BufferedReader(new java.io.StringReader(sb.toString()));
+    }
+    private static final String START = "{\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"content\":[],\"stop_reason\":null}}";
+    private static final String STOP = "{\"type\":\"message_stop\"}";
+
+    @Test public void anAnswerInPiecesIsPutBackTogether() throws Exception {
+        List<String> seen = new ArrayList<>();
+        Claude.Answer a = Stream.read(stream(START, "{\"type\":\"ping\"}",
+                "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}",
+                "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hm\"}}",
+                "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig\"}}",
+                "{\"type\":\"content_block_stop\",\"index\":0}",
+                "{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+                "{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"It is \"}}",
+                "{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"sunny.\"}}",
+                "{\"type\":\"content_block_stop\",\"index\":1}",
+                "{\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"add_task\",\"input\":{}}}",
+                "{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"title\\\": \\\"Mi\"}}",
+                "{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"lk\\\"}\"}}",
+                "{\"type\":\"content_block_stop\",\"index\":2}",
+                "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{}}", STOP), seen::add);
+        assertEquals(200, a.status);
+        assertEquals("tool_use", a.body.getString("stop_reason"));
+        JSONArray c = a.body.getJSONArray("content");
+        assertEquals("hm", c.getJSONObject(0).getString("thinking"));
+        assertEquals("sig", c.getJSONObject(0).getString("signature"));
+        assertEquals("It is sunny.", c.getJSONObject(1).getString("text"));
+        assertEquals("Milk", c.getJSONObject(2).getJSONObject("input").getString("title"));
+        assertEquals(java.util.Arrays.asList("It is ", "It is sunny."), seen);
+    }
+
+    @Test public void aStreamThatBreaksIsNotAnAnswer() throws Exception {
+        try { Stream.read(stream(START), null); fail(); } catch (java.io.IOException e) { assertEquals("cut off", e.getMessage()); }
+        assertEquals(529, Stream.read(stream(START, "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}"), null).status);
+    }
+
+    @Test public void onlyWhatIsSureToStayIsShownEarly() {
+        assertEquals("It is 31 and sunny", Claude.showable("It is 31  and sunny"));
+        for (String t : new String[] {"", "It is", "[not for me]", "[Shown to them to confirm", "I've added that to your list", "I'll add it to your calendar now", "not for me"}) assertEquals(t, "", Claude.showable(t));
+    }
+
+    @Test public void fastUsesTheQuickModel() throws Exception {
+        Fake f = new Fake().say(200, text("Hi there.")).say(200, text("Hi there."));
+        Claude.ask(f, q("hello").put("fast", true), tasks());
+        Claude.ask(f, q("hello"), tasks());
+        assertEquals("claude-haiku-5-5", f.sent.get(0).getString("model"));
+        assertEquals("claude-sonnet-5-6", f.sent.get(1).getString("model"));
+        assertEquals("low", f.sent.get(1).getJSONObject("output_config").getString("effort"));
+    }
 }

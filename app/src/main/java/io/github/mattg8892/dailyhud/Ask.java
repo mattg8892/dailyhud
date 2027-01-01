@@ -34,9 +34,39 @@ final class Ask {
     private Ask() {}
 
     static synchronized JSONObject snapshot() throws Exception {
-        JSONObject out = new JSONObject().put("ok", true).put("state", state).put("answer", answer);
+        JSONObject out = new JSONObject().put("ok", true).put("state", state).put("answer", "working".equals(state) ? soFar : answer);
         if (draft != null) out.put("draft", draft);
         return out;
+    }
+
+    /** The same, but it waits until there is more to tell than this many letters, or the answer is done. */
+    static synchronized JSONObject wait(int seen) throws Exception {
+        long until = System.currentTimeMillis() + 15_000;
+        while ("working".equals(state) && soFar.length() <= seen) {
+            long left = until - System.currentTimeMillis();
+            if (left <= 0) break;
+            Ask.class.wait(left);
+        }
+        return snapshot();
+    }
+
+    private static String soFar = "";                  // the answer while it is being written
+    private static long beganAt;
+    private static long firstAt;
+    private static String speed = "";
+
+    /** How long the last answer took, for Setup. */
+    static synchronized String speed() { return speed; }
+
+    static boolean fast(Context c) { return prefs(c).getBoolean("fast", false); }
+    static void fast(Context c, boolean on) { prefs(c).edit().putBoolean("fast", on).apply(); }
+    private static android.content.SharedPreferences prefs(Context c) { return c.getApplicationContext().getSharedPreferences("ask", Context.MODE_PRIVATE); }
+
+    private static synchronized void more(int my, String text) {
+        if (my != run || !"working".equals(state)) return;
+        if (firstAt == 0) firstAt = System.currentTimeMillis();
+        soFar = text;
+        Ask.class.notifyAll();
     }
 
     /** Starts a question. Returns null, or a short reason it could not start. */
@@ -52,7 +82,11 @@ final class Ask {
         final int my = ++run;                          // a newer question replaces one still out
         state = "working";
         answer = "";
+        soFar = "";
+        beganAt = now;
+        firstAt = 0;
         draft = null;
+        Ask.class.notifyAll();
         final JSONArray history = new JSONArray();
         try {
             for (String[] t : turns) {
@@ -90,9 +124,9 @@ final class Ask {
                         .put("localNow", LocalDateTime.now().withNano(0).toString())
                         .put("now", ZonedDateTime.now().format(
                                 DateTimeFormatter.ofPattern("EEEE MMM d yyyy, h:mm a zzz", Locale.US)));
-                body.put("place", place);
+                body.put("place", place).put("fast", fast(app));
                 if (TomTomKey.isSet(app)) body.put("trip", Trip.to());
-                JSONObject out = Claude.ask(new Anthropic(ClaudeKey.get(app), 45000), body, Tasks.open());
+                JSONObject out = Claude.ask(new Anthropic(ClaudeKey.get(app), 45000), body, Tasks.open(), words -> more(my, words));
                 ok = out.optBoolean("ok");
                 text = ok ? out.optString("answer", "") : out.optString("error", "No answer");
                 JSONObject act = ok ? out.optJSONObject("action") : null;
@@ -155,19 +189,27 @@ final class Ask {
                 text = "Could not reach Claude. Check the phone's connection.";
             }
             finish(my, q, ok, text, drafted);
+            timed(my, ok, fast(app));
         }, "dailyhud-ask");
         t.setDaemon(true);
         t.start();
         return null;
     }
 
+    private static synchronized void timed(int my, boolean ok, boolean fast) {
+        if (my != run || !ok) return;
+        long done = System.currentTimeMillis() - beganAt;
+        speed = String.format(Locale.US, "Last answer: %sdone in %.1f s (%s).", firstAt == 0 ? "" : String.format(Locale.US, "first words in %.1f s, ", (firstAt - beganAt) / 1000.0), done / 1000.0, fast ? "Fast" : "Smart");
+    }
+
     private static synchronized void finish(int my, String q, boolean ok, String text, JSONObject drafted) {
         if (my != run) return;                         // a newer question took over
-        if (ok && drafted == null && text.toLowerCase(Locale.US).contains(Claude.NOT_ME)) { state = "done"; answer = "[" + Claude.NOT_ME + "]"; draft = null; return; }
+        if (ok && drafted == null && text.toLowerCase(Locale.US).contains(Claude.NOT_ME)) { state = "done"; answer = "[" + Claude.NOT_ME + "]"; draft = null; Ask.class.notifyAll(); return; }
         state = ok ? "done" : "error";
         answer = text;
         draft = drafted;
         lastAt = System.currentTimeMillis();
+        Ask.class.notifyAll();
         if (ok) {
             // What was only offered is noted as such, so Claude does not take it for something it can just say.
             turns.add(new String[] {q, drafted == null ? text : "[Shown to them to confirm, using a tool: " + text + "]"});

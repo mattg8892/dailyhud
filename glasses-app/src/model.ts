@@ -3,7 +3,7 @@ import { navigationController, scrollController, speechRecognition, state, stora
 import { roughPlace } from './weather'
 import { hushAloud, sayAloud } from './link'
 import { earLevel, startRecording, type Recording } from './recorder'
-import { alertDone, askStart, askState, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, navStart, type Place, type Draft, type Hub, type Message, type Task } from './link'
+import { alertDone, askStart, askWait, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, navStart, tidy, warm, type Place, type Draft, type Hub, type Message, type Task } from './link'
 import { mark, oops } from './blackbox'
 import { distanceText, endTrip, guide, onGuide, places, setTrip, tripName } from './trip'
 
@@ -794,7 +794,7 @@ const two = (n: number): number => Math.round(n * 100) / 100
 export function orbTick(): void {
   const here = route()
   const hearing = (listening || earUp) && here === 'dictate'
-  const working = (transcribing && here === 'dictate') || (thinking && here === 'answer')
+  const working = (transcribing && here === 'dictate') || (thinking && !arriving && here === 'answer')
   if (!hearing && !working) {
     if (orbOn.get() !== 0) { put(orbOn, 0); put(textOn, 1) }
     return
@@ -2070,6 +2070,7 @@ export const spoken = {
     nav.push('dictate')
     enter()
     orbTick()
+    warm()
   },
   earWords(words: string): void { if (earUp) liveLine(() => { if (earUp) { put(dictText, lastWords(words) || 'Go ahead.'); awake() } }) },
   /** In a conversation the answer stays up: what is being said shows in the line above it. */
@@ -2145,7 +2146,7 @@ export const spoken = {
   moreToRead(): boolean { return ansNext.get() === 'Read on' },
 }
 
-const HANDS_PAUSE_MS = 2200   // with voice control on, a shorter silence ends listening
+const HANDS_PAUSE_MS = 1700   // with voice control on, a shorter silence ends listening
 const PAUSE_MS = 5000         // five quiet seconds after you have said something ends listening
 const FIRST_WAIT_MS = 10000   // time allowed to start talking
 const MAX_LISTEN_MS = 120000  // and it never listens longer than two minutes
@@ -2548,8 +2549,11 @@ async function endRecording(): Promise<void> {
   put(dictStatus, `${toWhom()}: working out your words…`)
   put(dictText, 'One moment…')
   let problem = ''
+  let rough = false
   try {
-    kept = (await r.finish()).trim()
+    const got = await r.finish()
+    kept = got.text.trim()
+    rough = got.rough
   } catch (error) {
     problem = String((error as Error)?.message ?? error)
     kept = ''
@@ -2561,6 +2565,8 @@ async function endRecording(): Promise<void> {
   followUp = false
   if (convo && kept && !problem) {
     // A message redone by voice: show it and listen for "send" again.
+    if (rough) kept = await neat(kept, 2000)
+    if (my !== run_ || !convo) return
     const again: Draft = { ...convo, text: kept }
     convo = undefined
     kept = ''
@@ -2573,6 +2579,22 @@ async function endRecording(): Promise<void> {
   if (problem) put(dictText, clip(problem, PAGE_CHARS))
   // Hands free, a question goes straight to Claude: anything it leads to is still asked about first.
   else if (hands && asking && !tasking && kept && route() === 'dictate') void submitAsk(kept)
+  else if (rough && !asking && kept) {
+    // The words are up and can be sent as they are. Meanwhile Claude tidies them, and the neat ones take
+    // their place when they come in time. A question to Claude does not need that.
+    const raw = kept
+    void neat(raw, 8000).then(better => {
+      if (my !== run_ || kept !== raw || better === raw || sending || route() !== 'dictate') return
+      kept = better
+      showDictation()
+    })
+  }
+}
+
+/** Dictated words with capitals, digits and punctuation, or as they were when that takes too long. A few words stay as they are. */
+async function neat(text: string, waitMs: number): Promise<string> {
+  if (text.split(/\s+/).length < 4) return text
+  try { return (await Promise.race([tidy(text), pause(waitMs).then(() => text)])).trim() || text } catch { return text }
 }
 
 async function startDictation(): Promise<void> {
@@ -2738,6 +2760,7 @@ async function sendDictated(text: string): Promise<void> {
 
 let asking = false          // the dictation on screen is a question, not a reply to a text
 let askFresh = true         // the next question starts a new conversation with Claude
+let arriving = false        // the answer is coming in, a few words at a time
 let thinking = false        // a question is out and the answer is not back yet
 let askRun = 0              // changes whenever a question is started or dropped
 let answerUnder = false     // the dictation screen was opened from an answer
@@ -2768,6 +2791,7 @@ function openScrollTest(): void {
 }
 
 function openAsk(): void {
+  warm()
   stopFollow()
   hush()
   listenContext = ''
@@ -2868,6 +2892,7 @@ async function submitAsk(question: string): Promise<void> {
   nav.pop()                                   // leave the dictation screen
   if (!answerUnder) nav.push('answer')
   enter()
+  arriving = false
   showAnswer('Claude is thinking…', question)
   let title = 'Ask problem'
   let text = ''
@@ -2876,16 +2901,26 @@ async function submitAsk(question: string): Promise<void> {
     await askStart(question, askFresh, await roughPlace())
     askFresh = false
     const began = Date.now()
+    let seen = 0
     for (;;) {
-      await pause(250)
-      if (my !== askRun) return               // closed, or a newer question
       if (Date.now() - began > ASK_WAIT_MS) {
         text = 'No answer came back in time. Try again.'
         break
       }
       let now: { state: string; answer: string; draft?: Draft }
-      try { now = await askState() } catch { continue }   // one missed check is not a failure
-      if (my !== askRun) return
+      try { now = await askWait(seen) } catch { await pause(250); if (my !== askRun) return; continue }   // one missed check is not a failure
+      if (my !== askRun) return                // closed, or a newer question
+      if (now.state !== 'done' && now.state !== 'error' && now.state !== 'idle') {
+        if (now.answer.length > seen) {
+          // The first words are up while the rest is still being written. Not too often: each drawing goes over Bluetooth.
+          if (!arriving) { arriving = true; ansHead = talking ? TALK_TITLE : 'Claude'; put(ansTitle, headline()); orbTick(); mark('first words') }
+          put(ansText, now.answer)
+          seen = now.answer.length
+          await pause(400)
+          if (my !== askRun) return
+        } else await pause(50)
+        continue
+      }
       if (now.state === 'done') {
         title = 'Claude'
         text = now.answer || 'No answer came back.'
@@ -2915,6 +2950,7 @@ async function submitAsk(question: string): Promise<void> {
     }
   }
   thinking = false
+  arriving = false
   mark(title === 'Claude' ? 'answer came' : 'no answer came')
   if (title === 'Claude' && text === '[not for me]') {
     // Claude could tell it was said to someone else: back to what was on screen, without a word.

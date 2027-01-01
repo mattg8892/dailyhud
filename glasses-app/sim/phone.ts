@@ -10,6 +10,7 @@ export const phone = {
   people: [{ id: '7', name: 'Sam' }], call: { ringing: false, who: '', since: 0, canAnswer: true, canDecline: true },
   said: [] as string[], talks: false, sayMs: 1500, hushes: 0,
   local: [] as boolean[], lives: 0, drops: 0, expect: '', hearFail: '',
+  partial: [] as string[], tidied: '', tidyMs: 0, whole: true, smart: false, hubs: 0, sames: 0, warms: 0,
   log: [] as Array<Record<string, unknown>>,
 }
 let trips = 0
@@ -19,13 +20,14 @@ const waiting: Array<() => void> = []
 export function changed() { phone.v++; for (const w of waiting.splice(0)) w() }
 function handle(q: Record<string, any>): Record<string, unknown> | Promise<unknown> {
   if (q.t !== KEY) return { ok: false, error: 'Wrong link key' }
-  if (!['hub', 'heard', 'askState', 'audio', 'wait', 'transcribe', 'live', 'say', 'hush'].includes(q.op)) phone.log.push(q)
+  if (!['hub', 'heard', 'askState', 'audio', 'wait', 'transcribe', 'live', 'say', 'hush', 'askWait', 'warm', 'tidy'].includes(q.op)) phone.log.push(q)
   switch (q.op) {
     case 'hub': {
+      phone.hubs++; if (phone.smart && q.v === phone.v) { phone.sames++; return { ok: true, same: true } }
       const out: Record<string, unknown> = {
         ok: true, access: true, messages: phone.messages, call: phone.call, missed: [], battery: { phone: 80, glasses: -1 },
         today: { state: 'ok', problem: '', open: phone.tasks.length, due: phone.tasks.filter(t => t.today).length, tasks: phone.tasks.slice(0, 12) },
-        people: { allowed: true, canText: true, canCall: true, list: phone.people }, calendar: { allowed: true, today: phone.today, tomorrow: phone.tomorrow }, alerts: phone.alerts, nav: phone.nav, trip: phone.trip,
+        people: { allowed: true, canText: true, canCall: true, list: phone.people }, calendar: { allowed: true, today: phone.today, tomorrow: phone.tomorrow }, alerts: phone.alerts, nav: phone.nav, trip: phone.trip, ...(phone.smart ? { v: phone.v } : {}),
       }
       return out
     }
@@ -41,6 +43,11 @@ function handle(q: Record<string, any>): Record<string, unknown> | Promise<unkno
     case 'reply': case 'ignore': phone.messages = phone.messages.filter(m => m.key !== q.key); return { ok: true }
     case 'audio': phone.audio++; return { ok: true }
     case 'heard': return phone.hearFail ? { ok: true, state: 'error', answer: '', detail: phone.hearFail } : { ok: true, state: 'done', answer: phone.heard, detail: '' }
+    case 'warm': phone.warms++; return { ok: true }
+    case 'tidy': return new Promise(done => setTimeout(() => done({ ok: true, answer: phone.tidied || q.text }), phone.tidyMs))
+    case 'askWait': if (phone.ask.state === 'busy') return new Promise(done => setTimeout(() => done({ ok: true, ...phone.ask }), 300))
+      if (phone.partial.length) { const p = phone.partial.shift()!; return new Promise(done => setTimeout(() => done({ ok: true, state: 'working', answer: p }), 250)) }
+      return { ok: true, ...phone.ask }
     case 'askState': return { ok: true, ...phone.ask }
     case 'transcribe': phone.local.push(!!q.local); phone.expect = q.expect; return { ok: true }
     case 'say': phone.said.push(String(q.text)); return phone.talks ? new Promise<unknown>(done => { quiet = () => done({ ok: true, spoken: true }); setTimeout(quiet, phone.sayMs) }) : { ok: true, spoken: false }
@@ -50,7 +57,7 @@ function handle(q: Record<string, any>): Record<string, unknown> | Promise<unkno
       if (q.drop) { phone.drops++; return { ok: true, text: '', final: true } }
       if (!pieces.has(q.id)) phone.lives++
       const n = (pieces.get(q.id) ?? 0) + 1; pieces.set(q.id, n); phone.expect = q.expect
-      return { ok: true, text: n > 3 || q.end ? phone.heard : '', final: !!q.end }
+      return { ok: true, text: n > 3 || q.end ? phone.heard : '', final: !!q.end, whole: phone.whole }
     }
     case 'ask': case 'text': case 'dial': case 'call': case 'ping': return { ok: true }
     default: return { ok: false, error: 'Unknown request' }

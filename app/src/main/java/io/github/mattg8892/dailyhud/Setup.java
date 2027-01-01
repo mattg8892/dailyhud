@@ -35,7 +35,7 @@ final class Setup {
     String signature() {
         return MainActivity.hasAccess(a) + "," + ReplyListenerService.connected + "," + linkLine() + "," + ClaudeKey.isSet(a) + ","
                 + Transcriber.allowed(a) + People.canRead(a) + People.canText(a) + People.canCall(a)
-                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + MapsWatch.on(a) + Nav.raw() + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine + TomTomKey.isSet(a) + Trip.to() + CalendarAdd.last(a) + Speak.on(a) + Speak.headphones(a) + Speak.last() + SpeakService.running;
+                + PhoneInfo.canReadCalendar(a) + CalendarAdd.allowed(a) + AlertApps.picked(a) + MapsWatch.on(a) + Nav.raw() + PhoneInfo.canReadBluetooth(a) + Transcriber.summary() + updateLine + TomTomKey.isSet(a) + Trip.to() + CalendarAdd.last(a) + Ask.fast(a) + Ask.speed() + Speak.on(a) + Speak.headphones(a) + Speak.last() + SpeakService.running;
     }
 
     void draw(LinearLayout list) {
@@ -77,6 +77,10 @@ final class Setup {
         note(c, "What is sent: a question goes from this phone straight to Anthropic, along with your open tasks, calendar through tomorrow, quick contact names and waiting texts, so it can answer about them. "
                 + "Dictation goes there to be tidied, with quick contact names for spelling. Phone numbers from your contacts are never sent. If a question depends on where you are and you did not name a place, Claude can ask for your rough location (within about 7 miles). Anthropic bills your account for what you use.");
         if (key) {
+            boolean fast = Ask.fast(a);
+            note(c, (fast ? "Answering with: Fast (Claude Haiku 5.5). Quicker and cheaper, a little less careful." : "Answering with: Smart (Claude Sonnet 5.6). More careful, a little slower.")
+                    + (Ask.speed().isEmpty() ? "" : "\n" + Ask.speed()));
+            add(c, fast ? "Switch to Smart" : "Switch to Fast", false, () -> { Ask.fast(a, !fast); redraw.run(); });
             add(c, "Change key", false, this::enterKey);
             add(c, "Remove key", false, () -> Ui.sure(a, "Remove your Claude key?", "Claude stops working on the glasses until you add a key again.", "Remove", () -> { ClaudeKey.remove(a); redraw.run(); }));
         } else {

@@ -43,10 +43,12 @@ async function begin(): Promise<void> {
     const screen = nav.current().name
     return screen !== 'reply' && screen !== 'dictate' && screen !== 'confirm' && screen !== 'offer'
   }
+  let told = false                     // the phone app says by itself when something is new
+  let round = 0
   setInterval(() => {
     beat()
     tick()
-    if (free()) void refresh()
+    if (free() && (!told || ++round % 2 === 0)) void refresh()
   }, 2000)
   // The timed check above can run late when the phone is locked or this app is in the background.
   // So one request is also left open with the phone app, which answers it the moment a text or a
@@ -57,6 +59,7 @@ async function begin(): Promise<void> {
       try {
         const asked = Date.now()
         const now = await waitChange(seen)
+        told = now !== -2
         if (now === -2) return                      // older phone app: the timed check is all there is
         // An answer that says "nothing new" straight away is not how this is meant to go: slow down.
         if (now === seen && Date.now() - asked < 1000) await new Promise<void>(resolve => setTimeout(resolve, 3000))
@@ -66,6 +69,7 @@ async function begin(): Promise<void> {
           if (!first && free()) { tick(); await refreshAfterChange() }
         }
       } catch {
+        told = false
         await new Promise<void>(resolve => setTimeout(resolve, 3000))
       }
     }

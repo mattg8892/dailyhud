@@ -46,6 +46,9 @@ import java.util.concurrent.Executors;
  *   {"t": key, "op": "say", "text": "..."}   read aloud in Bluetooth headphones; answers when it is over. "hush" stops it
  *   {"t": key, "op": "heard", "id": recId}                           working, done (with the text) or error
  *   {"t": key, "op": "askState"}                 working, done (with the answer) or error
+ *   {"t": key, "op": "askWait", "n": letters}    the same, as soon as there is more than that to show
+ *   {"t": key, "op": "warm"}                     a question is coming: have the connection ready
+ *   {"t": key, "op": "tidy", "text": "..."}      dictated words, made neat
  *   {"t": key, "op": "navFind", "q": "...", "lat": n, "lon": n}      places that match, nearest first
  *   {"t": key, "op": "navStart", "name": "...", "lat": n, "lon": n}  and "navStop"
  *   {"t": key, "op": "navRoute", "id": tripId, "lat": n, "lon": n, "heading": n}
@@ -63,13 +66,16 @@ final class Bridge {
 
     private static Thread acceptor;
     private static ServerSocket server;
-    private static final ExecutorService workers = Executors.newFixedThreadPool(8);
+    private static final ExecutorService workers = Executors.newFixedThreadPool(12);
 
     // A counter that goes up whenever something the glasses show has changed. The glasses app leaves
     // one "wait" request open; it is answered the moment this moves, so a new text reaches the lens
     // at once instead of at the next timed check.
     private static final Object changeLock = new Object();
     private static long changes = 1;
+    private static volatile long fullAt;
+    private static final java.util.Set<String> ACTS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "reply", "ignore", "alertDone", "navStart", "navStop", "eventAdd", "taskAdd", "taskChange", "taskDone", "call", "text", "dial"));
 
     static void changed() {
         synchronized (changeLock) {
@@ -135,10 +141,13 @@ final class Bridge {
     private static void serve(Context app, String key, Socket client) {
         try (Socket c = client) {
             c.setSoTimeout(15000);
+            c.setTcpNoDelay(true);
             String line = readLine(c.getInputStream());
             JSONObject out;
             try {
-                out = handle(app, key, new JSONObject(line));
+                JSONObject in = new JSONObject(line);
+                out = handle(app, key, in);
+                if (ACTS.contains(in.optString("op"))) fullAt = 0;      // it may have changed what the glasses show
             } catch (Exception e) {
                 out = new JSONObject().put("ok", false).put("error", "Phone app error: " + e.getClass().getSimpleName());
             }
@@ -196,7 +205,15 @@ final class Bridge {
                 return out.put("ok", false).put("error", failed);
             }
             case "hub": {
-                // Everything the glasses show, in one answer.
+                // Everything the glasses show, in one answer. When nothing has changed since the one they
+                // have, just that: working it all out again every few seconds is a waste. Things that change
+                // by themselves (the battery, an event that is over) go along at least twice a minute.
+                long version;
+                synchronized (changeLock) { version = changes; }
+                long asked = System.currentTimeMillis();
+                if (in.optLong("v", -1) == version && asked - fullAt < 25_000) { Trip.seen(); return out.put("ok", true).put("same", true); }
+                fullAt = asked;
+                out.put("v", version);
                 JSONArray arr = new JSONArray();
                 List<MsgStore.Entry> all = MsgStore.snapshot();
                 for (int i = 0; i < all.size() && i < 10; i++) {
@@ -320,6 +337,18 @@ final class Bridge {
                 return out.put("ok", true);
             case "askState":
                 return Ask.snapshot();
+            case "askWait":
+                return Ask.wait(in.optInt("n", 0));
+            case "warm":
+                Anthropic.warm(ClaudeKey.get(app));
+                return out.put("ok", true);
+            case "tidy": {
+                // Words already on the glasses, made neat: capitals, numbers, obvious mis-hearings.
+                JSONArray names = new JSONArray();
+                try { for (People.Person p : People.list(app)) names.put(p.name); } catch (RuntimeException ignored) { /* contacts not allowed */ }
+                JSONObject neat = Claude.tidy(new Anthropic(ClaudeKey.get(app), 6000), in.optString("text", ""), names);
+                return out.put("ok", true).put("answer", neat.optString("text", in.optString("text", "")));
+            }
             case "ignore":
                 if (MsgStore.ignore(in.optString("key", ""))) return out.put("ok", true);
                 return out.put("ok", false).put("error", "That message is no longer on the list.");

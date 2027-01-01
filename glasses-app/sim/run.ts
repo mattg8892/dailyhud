@@ -329,6 +329,25 @@ const tests: Array<[string, () => Promise<void>]> = [
     assert.match(voice.teachLine.get(), /understood 2 of 5 before, and 4 of 5 now/); assert.equal(voice.afterWake('Chavez, tomorrow'), 'tomorrow'); assert.equal(voice.afterWake('jar of this'), ''); assert.equal(voice.afterWake('yes'), undefined, 'an everyday word is never taken for it')
     await voice.loadVoice(); assert.equal(voice.afterWake('chavez'), ''); await voice.saveWake(''); assert.equal(voice.afterWake('chavez'), undefined, 'new wake words start afresh'); await voice.setVoice(false); await until('shut', () => mic.open === 0); mic.auto = true; m.collapse(); await until('message gone', () => m.hintOn.get() === 0, 5000)
   }],
+  ['voice: whatever a button says, saying it works', async () => {
+    const src = fs.readFileSync('src/GlassesScene.ts', 'utf8'); const keys = [...src.matchAll(/Key\('(\w+)', (\d), ('[^']+'|\w+)/g)]; assert.ok(keys.length > 30)
+    const states: Record<string, string[]> = { nextLabel: ['Next', 'More'], useLabel: ['Send', 'Add', 'Ask', 'Done'], ansNext: ['Read on', 'Close'], offerAgain: ['Retry', 'Next'] }
+    for (const [, screen, n, label] of keys) for (const word of label.startsWith("'") ? [label.slice(1, -1)] : states[label] ?? []) assert.ok(voice.command(word, screen as never), `"${word}" on ${screen} ${n}`)
+    const yes = (label: string, title = 'x?') => (t: string) => { m.confirmYes.set(label); m.confirmTitle.set(title); return voice.yesTo(t).yes }
+    for (const label of ['End', 'Send', 'Call', 'Complete', 'Confirm']) for (const t of [label, `${label} it`, `yes ${label}`, `${label} ${label} ${label}`, 'yes', 'confirm', `${label} please`]) assert.ok(yes(label)(t), `"${t}" with ${label}`)
+    for (const t of ['and', 'and and and', 'yes end the navigation', 'yes and navigation', 'end navigation', 'exit', 'stop navigation', 'ended', 'and it']) assert.ok(yes('End')(t), t)
+    for (const t of ['cancel', 'no', 'and then we went home', 'never mind', 'in the morning', 'retry']) assert.ok(!yes('End')(t), t); assert.ok(yes('Send')('sent')); assert.ok(!yes('Send')('and')); assert.ok(!yes('Confirm')('and')); m.confirmYes.set('Send')
+  }],
+  ['voice: "end navigation", heard as "and navigation", then "end", heard as "and"', async () => {
+    mic.auto = false; await voice.setVoice(true); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); const talk = async (words: string) => { await wait(900); phone.heard = words; mic.talk(600); await wait(2300) }
+    for (const ends of ['and', 'Yes', 'yes, end the navigation', 'stop']) {
+      phone.trip = { id: 200 + ends.length, name: 'Work', lat: 42.01, lon: -88 }; await m.refresh(); phone.log.length = 0; await talk('Hey Claude and navigation'); assert.ok(at() === 'confirm' || at() === 'offer'); assert.equal(m.confirmTitle.get(), 'End directions?'); assert.ok(!phone.log.some(q => q.op === 'ask'), 'no need to ask Claude')
+      await talk(ends); await until(`ended with "${ends}"`, () => !phone.trip && at() === 'home', 3000); await m.refresh()
+    }
+    // By way of Claude, with something unclear first: it says what it is waiting for.
+    phone.trip = { id: 300, name: 'Work', lat: 42.01, lon: -88 }; await m.refresh(); phone.ask = { state: 'done', answer: 'End?', draft: { kind: 'stop', id: '', name: 'Work', text: '' } }; await talk('Hey Claude please get me out of this route'); await until('offer', () => at() === 'offer'); await talk('banana'); assert.equal(m.hint.get(), 'Not done yet. Say "End" or "Cancel".'); assert.ok(phone.trip); await talk('and'); await until('ended', () => !phone.trip, 3000); await m.refresh()
+    await voice.setVoice(false); await until('shut', () => mic.open === 0); mic.auto = true; m.collapse(); await until('message gone', () => m.hintOn.get() === 0, 6000)
+  }],
   ['voice: buttons are whole sentences, never words in passing', async () => {
     m.collapse(); await m.refresh()
     for (const [t, r] of [['Send it.', 'offer'], ['Yes', 'offer'], ['cancel', 'offer'], ['next', 'offer'], ['try again', 'dictate'], ['Reply', 'card'], ['ignore', 'card'], ['reply on my way', 'card'], ['open my texts', 'dash'], ['tomorrow please', 'dash'], ['call Sam', 'dash'], ['close', 'answer'], ['mark it done', 'tasks'], ['decline', 'call'], ['end directions', 'answer']] as const) assert.ok(voice.command(t, r), `${t} on ${r}`)

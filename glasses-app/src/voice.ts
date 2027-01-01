@@ -205,10 +205,25 @@ const DOING = '(?:(?:please |go ahead and )?(?:add|save|put|mark|change|create|s
 const YES = new RegExp(`^(?:(?:ok|okay|yes|yeah|yep|yup|sure|please|and) )*(?:${SURE}|${DOING})(?: (?:please|now|for me))*$`)
 const FINE = /^(?:(?:ok|okay|yes|yeah|oh|that|it|thats|this) )*(?:ok|okay|perfect|great|good|looks (?:good|great|right|perfect)|sounds (?:good|great|right|perfect)|works|works for me|awesome|excellent|wonderful)$/
 
+// The word on the button always works, also the way the phone tends to write it: a lone "end" comes out as "and".
+const LABEL: Record<string, string> = {
+  End: '(?:end|and|an|in|ending|ended|hand|exit|quit|stop)(?: (?:it|that|this|them|(?:the |my )?(?:navigation|navigating|directions?|trip|route|map)))?',
+  Send: '(?:send|sent|sand|cent|scent|sending)(?: (?:it|that|this|the (?:text|message|reply)))?',
+  Call: '(?:call|called|cal|calling|dial|phone)(?: (?:it|them|him|her|now))?',
+  Complete: '(?:complete|completed|completes|finish|finished|done|mark it (?:done|complete|finished))(?: (?:it|that|this))?',
+  Confirm: '(?:confirm|confirmed|confirms|conform|can firm)(?: (?:it|that|this))?',
+}
+const AGREE = '(?:(?:yes|yeah|yep|yup|sure|ok|okay|please) )*'
+/** The button's own word, said once or a few times over. */
+function onLabel(t: string): boolean {
+  const word = LABEL[confirmYes.get()] ?? tidy(confirmYes.get())
+  return word !== '' && new RegExp(`^${AGREE}${word}(?: ${word})*(?: (?:please|now))?$`).test(t)
+}
+
 /** Whether this is a yes to what is waiting on screen, and whether it also ends the conversation ("yes, thank you"). */
 export function yesTo(text: string): { yes: boolean; last: boolean } {
   const clear = confirmYes.get() === 'Send' || /^Call /.test(confirmTitle.get())
-  const agrees = (t: string): boolean => YES.test(t) || SEND.test(t) || (!clear && FINE.test(t))
+  const agrees = (t: string): boolean => onLabel(t) || YES.test(t) || SEND.test(t) || (!clear && FINE.test(t))
   const t = tidy(text)
   if (agrees(t)) return { yes: true, last: false }
   const words = t.split(' ')
@@ -218,17 +233,17 @@ export function yesTo(text: string): { yes: boolean; last: boolean } {
   return { yes: false, last: false }
 }
 const SEND = /^((yes|yeah|ok|okay) )?send( it| that| the text| message)?$/
-const NO = /^(no|nope|cancel|stop|dont|dont send( it)?|never ?mind|forget it)$/
-const AGAIN = /^(retry|redo|again|try again|start over|redo it|say it again)$/
+const NO = /^(no|nope|no thanks|cancel|cancel it|cancel that|canceled|cancelled|council|counsel|stop|dont|dont send( it)?|never ?mind|forget it)$/
+const AGAIN = /^(retry|re try|retries|retried|redo|again|try again|start over|redo it|say it again)$/
 const BACK = /^(go )?back$/
 const CLOSE = /^(close|close it|close that|exit|dismiss|go away|hide|clear|done|clock|home|go home)$/
 const NEXT = /^(next|next one|skip|another|another one|more)$/
 
 /** The buttons of each screen, as they would be said. Whole sentences only: a word in passing is not a command. */
 const BUTTONS: Partial<Record<Route, Array<[RegExp, number | Act]>>> = {
-  card: [[/^(reply|answer|respond|reply to (it|that|them|him|her))$/, 0], [/^(ignore|ignore it|ignore that|not now|later)$/, 1], [CLOSE, () => spoken.close()], [NO, () => spoken.close()]],
+  card: [[/^(reply|replay|rely|answer|respond|reply to (it|that|them|him|her))$/, 0], [/^(ignore|ignore it|ignore that|not now|later)$/, 1], [CLOSE, () => spoken.close()], [NO, () => spoken.close()]],
   alert: [[CLOSE, 0], [/^(ok|okay|got it|ignore|no|next)$/, 0]],
-  inbox: [[/^(reply|answer|respond)$/, 0], [/^quick( reply)?$/, 1], [NEXT, 2], [/^(ignore|ignore it|ignore that)$/, 3], [BACK, 4]],
+  inbox: [[/^(reply|replay|rely|answer|respond)$/, 0], [/^quick( reply)?$/, 1], [NEXT, 2], [/^(ignore|ignore it|ignore that)$/, 3], [BACK, 4]],
   tasks: [[NEXT, 0], [/^(new|new task|add|add a task|add task|add one)$/, 1], [/^(complete|complete it|completed|finished|finish it|mark it (done|complete|finished)|check it off|its done|that ones done)$/, 2], [BACK, 3]],
   calendar: [[BACK, 0]],
   call: [[/^(ignore|ignore it|not now)$/, 0], [/^(answer|answer it|pick up|accept)$/, 1], [/^(decline|decline it|reject|hang up)$/, 2]],
@@ -250,7 +265,7 @@ const PLACES: Array<[RegExp, Act]> = [
   [/^(tasks?|task list|to ?do list|to ?dos?|list)$/, () => spoken.tasks()],
   [/^(people|contacts|quick contacts)$/, () => spoken.people()],
   [/^(claude|talk|ask|ask a question|question)$/, () => spoken.listen()],
-  [/^(end|stop|cancel) (directions|navigation|navigating|the trip|trip|the route)$/, () => spoken.endTrip()],
+  [/^(end|and|an|in|exit|quit|stop|cancel|close|turn off) (the |my )?(directions?|navigation|navigating|trip|route|map)$/, () => spoken.endTrip()],
   [/^(voice control off|turn (off )?voice control( off)?|stop listening|turn off the mic)$/, () => { void setVoice(false); flash('Voice control is off') }],
 ]
 
@@ -313,6 +328,7 @@ const LEAVE = /^(close|close it|close that|exit|dismiss|cancel|stop|never ?mind|
 function reply(text: string, here: Route, asked: boolean): Act | undefined {
   const t = tidy(text)
   if (LEAVE.test(t) && here === 'answer') return () => spoken.done()
+  if (here === 'answer' && /^((go )?back|read on|follow up)$/.test(t)) return command(text, here)
   // Claude asked something: "tomorrow", "no" and "yes" are the answer to it, not commands.
   if (asked) return t ? () => spoken.ask(text.trim()) : undefined
   const act = here === 'answer' && NO.test(t) ? () => spoken.done() : command(text, here)
@@ -330,9 +346,12 @@ function waiting(text: string, here: Route): boolean {
   if (here !== 'offer' && here !== 'confirm') return false
   const { yes, last } = yesTo(text)
   if (yes) { obey(() => { if (last) spoken.lastThing(); run(here, 0) }); return true }
-  if (!isAll(text)) return false
+  const t = tidy(text)
+  // Anything else short that is not one of the buttons gets an answer too: silence looks like it is broken.
+  const lost = !isAll(text) && t !== '' && t.split(' ').length < 3 && command(text, here) === undefined
+  if (!isAll(text) && !lost) return false
   spoken.stay()
-  flash('Not done yet. Say "yes" or "cancel".', 5000)
+  flash(`Not done yet. Say "${confirmYes.get()}" or "Cancel".`, 5000)
   return true
 }
 
@@ -411,7 +430,8 @@ export function isEcho(text: string, at: number): boolean {
   const words = tidy(text).split(' ').filter(w => w)
   const own = ` ${tidy(aloudAt(at))} `
   if (own.trim()) {
-    if (words.length < 2) return words.length === 0 || own.includes(` ${words[0]} `)
+    // One word that answers the question being read out ("End directions?", "end") is an answer, not an echo.
+    if (words.length < 2) return words.length === 0 || own.includes(` ${words[0]} `) && !((screen() === 'offer' || screen() === 'confirm') && yesTo(text).yes)
     if (overlap(words, own) >= 0.6) return true
   }
   const shown = ` ${tidy(spoken.shown())} `

@@ -25,7 +25,8 @@ export function navigationController(o: { initialRoute: string }) {
   }
 }
 export const scrolls: number[] = []
-export const scrollController = () => ({ scrollTo() {}, scrollBy(n: number) { scrolls.push(n) }, scrollToEnd() { scrolls.push(NaN) } })
+export const scrollTos: number[] = []
+export const scrollController = () => ({ scrollTo(n: number) { scrollTos.push(n) }, scrollBy(n: number) { scrolls.push(n) }, scrollToEnd() { scrolls.push(NaN) } })
 export const speechRecognition = { onResult() {}, onState() {}, onError() {}, start: async () => { throw new Error('not simulated') }, finish: async () => undefined, cancel: async () => undefined }
 export class TcpSocket {
   s = new net.Socket()
@@ -60,3 +61,5 @@ export const audioCapture = {
 export const fetch = async () => { throw new Error('not simulated') }
 export const shown = { tell: (_: { target: string; visible: boolean }) => { /* nobody listens yet */ } }
 export const appContext = { onSceneVisibilityChanged: (f: (c: { target: string; visible: boolean }) => void) => { shown.tell = f; return () => undefined } }
+export const lotties: string[] = []
+export const lottieController = () => ({ play() { lotties.push('play') }, pause() { lotties.push('pause') }, stop() {}, seek() {} })

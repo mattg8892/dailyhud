@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { gps, scrolls, shown, store, toasts, mic } from './rapp-mock'
+import { gps, scrolls, scrollTos, shown, store, toasts, mic } from './rapp-mock'
 import * as box from '../src/blackbox'
+import * as h from '../src/helper'
 import { phone, server, changed, KEY } from './phone'
 import * as model from '../src/model'
 import { setKey, waitChange } from '../src/link'
@@ -68,14 +69,10 @@ const tests: Array<[string, () => Promise<void>]> = [
     assert.equal(at(), 'dash'); assert.equal(m.pvHead.get(), 'Claude'); assert.match(m.pvBody.get(), /^Press and talk\n\nText from Sam/); m.moveHighlight(1)
     assert.equal(m.pvWho[0].get(), 'Sam  ·  7:41 PM'); assert.equal(m.pvText[1].get(), 'Call me'); assert.equal(m.pvBody.get(), ''); assert.equal(m.pvLine1.get(), 'Sam: Dinner at 6?'); assert.equal(m.tones[0].get(), m.GREEN); assert.notEqual(m.tones[3].get(), m.GREEN)
     m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Today  ·  6'); assert.match(m.pvBody.get(), /^3:00 PM Dentist\n.*\n.*\n.*\nand 2 more$/); assert.equal(m.pvWho[0].get(), ''); assert.equal(m.pvLine2.get(), '5:30 PM Parts  (+4 more)'); assert.equal(m.counts[1].get(), '6')
-    m.moveHighlight(1); m.moveHighlight(1); assert.equal(m.pvBody.get(), 'Sam'); m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Tasks'); assert.match(m.pvBody.get(), /^! Gate code 4411\nPay rent/); m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Test'); m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Close'); m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Claude'); m.moveHighlight(-1); m.press(); assert.equal(at(), 'home', 'Close closes')
+    m.moveHighlight(1); m.moveHighlight(1); assert.equal(m.pvBody.get(), 'Sam'); m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Tasks'); assert.match(m.pvBody.get(), /^! Gate code 4411\nPay rent/); m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Close'); m.moveHighlight(1); assert.equal(m.pvHead.get(), 'Claude'); m.moveHighlight(-1); m.press(); assert.equal(at(), 'home', 'Close closes')
     phone.messages = []; await m.refresh()
-    for (let i = 0; i < 5; i++) { m.setDashStyle(i); assert.equal(at(), 'dash'); assert.equal(store.get('dashStyle'), m.DASH_STYLES[i].name); assert.equal(m.rings.dash[3].get(), m.GREEN); const seen = new Set<number>(); for (let k = 0; k < 8; k++) { seen.add(m.rings.dash.findIndex(r => r.get() === m.GREEN)); m.moveHighlight(1) } assert.equal(seen.size, 8) }
+    for (let i = 0; i < 5; i++) { m.setDashStyle(i); assert.equal(at(), 'dash'); assert.equal(store.get('dashStyle'), m.DASH_STYLES[i].name); assert.equal(m.rings.dash[3].get(), m.GREEN); const seen = new Set<number>(); for (let k = 0; k < 7; k++) { seen.add(m.rings.dash.findIndex(r => r.get() === m.GREEN)); m.moveHighlight(1) } assert.equal(seen.size, 7) }
     m.moveHighlight(1); assert.equal(m.rings.dash[4].get(), m.GREEN, 'the classic order is left to right'); await m.loadDashStyle(); assert.equal(m.dashStyleNow(), 4); m.setDashStyle(0); m.collapse(); phone.today = ['3:00 PM  Dentist']; await m.refresh()
-  }],
-  ['helpers: the Test button goes through them in every look', async () => {
-    for (let i = 0; i < 5; i++) { m.setDashStyle(i); let n = 0; while (m.tones[7].get() !== m.GREEN && n++ < 9) m.moveHighlight(1); m.press(); assert.equal(at(), 'helpers'); m.collapse() }
-m.setDashStyle(0); m.run('dash', 7); const seen = new Set<string>(); for (let l = 0; l < 3; l++) { for (let h = 0; h < 4; h++) { for (let k = 0; k < 6; k++) { const now = m.helperNow(); const file = now.still ? now.picture : now.motion; seen.add(file); assert.ok(fs.existsSync(`res/${file.slice(1)}`), file); m.press(); assert.equal(at(), 'helpers') } m.moveHighlight(1); m.press(); m.moveHighlight(-1) } m.moveHighlight(1); m.moveHighlight(1); m.press(); m.moveHighlight(1); m.moveHighlight(1) } assert.equal(seen.size, 72); m.moveHighlight(-1); m.press(); assert.equal(at(), 'dash', 'one Back, however many were looked at'); m.run('dash', 7); m.helperPlays(); assert.match(m.helperLook.get(), /^Look: Smooth, ready in/); m.helperFails('UNSUPPORTED_LOTTIE'); assert.match(m.helperLook.get(), /will not play/); m.collapse()
   }],
   ['an urgent task stays up when a text takes the first line', async () => {
     m.collapse(); m.press(); phone.messages = [{ key: 'z', who: 'Ann', app: 'Messages', text: 'hi', when: 1, gone: false }]; await m.refresh(); assert.equal(m.dashText.get(), 'Text from Ann\nUrgent: Gate code 4411'); phone.messages = []; await m.refresh()
@@ -457,6 +454,24 @@ m.setDashStyle(0); m.run('dash', 7); const seen = new Set<string>(); for (let l 
   }],
   ['fast: the phone is not asked for everything when nothing is new', async () => {
     phone.smart = true; await m.refresh(); const s = phone.sames; await m.refresh(); await m.refresh(); assert.equal(phone.sames, s + 2); phone.messages = [{ key: 'n1', who: 'Ann', app: 'Messages', text: 'New', when: 400, gone: false }]; phone.v++; await m.refresh(); assert.equal(at(), 'card'); m.collapse(); phone.up = false; await m.refresh(); phone.up = true; const h = phone.sames; await m.refresh(); assert.equal(phone.sames, h, 'after a lost link: everything'); phone.smart = false; phone.messages = []; await m.refresh(); m.collapse()
+  }],
+  ['helper: loaded once, one at a time, and lighter when smooth will not play', async () => {
+    h.pace.startMs = 10; h.pace.nextMs = 5; m.collapse(); h.startHelper(); await until('first', () => h.motions.get().length === 1); const all = () => h.motions.get() as h.Motion[]
+    assert.match(all()[0].file, /^@h-ghost-listening-smooth/); for (const k of ['listening', 'thinking', 'speaking']) for (const w of ['robot', 'ghost', 'alien', 'spirit']) for (const s of ['smooth.json', 'light.json']) assert.ok(fs.statSync(`res/h-${w}-${k}-${s}`).size < 100000)
+    h.showMood('listening'); assert.equal(h.stillOn.get(), 1); assert.equal(h.stillPic.get(), '@h-ghost-listening.png'); h.motionReady(all()[0]); assert.equal(h.stillOn.get(), 0); assert.equal(all()[0].lit.get(), 1)
+    await until('second', () => all().length === 2); assert.match(all()[1].file, /thinking-smooth/); h.motionFails(all()[1], 'RESOURCE_LOAD_FAILED'); await until('lighter', () => /thinking-light/.test(all()[1]?.file ?? '')); h.motionReady(all()[1]); await until('third', () => all().length === 3); h.motionReady(all()[2]); assert.match(h.helperStatus.get(), /3 of 3 animations ready, some in light/)
+    h.showMood('thinking'); assert.deepEqual(all().map(x => x.lit.get()), [0, 1, 0]); h.showMood('happy'); assert.deepEqual(all().map(x => x.lit.get()), [0, 0, 0]); assert.equal(h.stillPic.get(), '@h-ghost-happy.png'); h.showMood(undefined); assert.equal(h.helperOn.get(), 0)
+    const old = all()[0]; h.setWho(0); assert.equal(store.get('helperWho'), 'Robot'); await until('robot', () => /h-robot-listening/.test(all()[0]?.file ?? '')); h.motionReady(old); assert.equal(all()[0].state, 'loading', 'news of the one before does not count'); h.setWho(4); assert.equal(all().length, 0); h.showMood('listening'); assert.equal(h.orbShown.get(), 1); assert.equal(h.helperOn.get(), 0); h.showMood(undefined)
+    h.setWho(1); h.nextMotion(); h.nextMotion(); await wait(50); assert.equal(all().length, 0, 'pictures only'); h.nextMotion(); await h.loadHelper(); assert.equal(h.whoLabels[1].get(), '✓  Ghost'); m.demoHelper(); assert.equal(at(), 'answer'); m.orbTick(); assert.equal(h.moodNow(), 'happy'); m.collapse()
+  }],
+  ['conversation: the last question and answer stay above, and the new answer starts at its first line', async () => {
+    mic.auto = true; m.reading.baseMs = 1000; m.reading.wordMs = 250; await voice.setVoice(false); m.setScroll(8, false); m.collapse(); m.press(); m.press(); phone.ask = { state: 'done', answer: 'It will be 34 and cloudy.' }; await speak('what is the weather tomorrow'); m.press(); await until('answer', () => m.ansText.get() === 'It will be 34 and cloudy.')
+    assert.equal(m.chatAsked.get(), 'what is the weather tomorrow'); assert.equal(m.chatWas.get(), ''); assert.equal(m.chatWasH.get(), 0); m.orbTick(); assert.equal(h.moodNow(), 'speaking')
+    const long = 'Yes. ' + 'Leave by half past three so you beat the snow and the worst of the traffic. '.repeat(4); phone.ask = { state: 'done', answer: long.trim() }; go(1); await until('listening', () => at() === 'dictate'); await wait(200); m.orbTick(); assert.equal(h.moodNow(), 'listening'); await speak('should I leave early'); m.press(); await until('answer', () => m.ansText.get() === long.trim())
+    assert.equal(m.chatWas.get(), 'what is the weather tomorrow'); assert.equal(m.chatSaid.get(), 'It will be 34 and cloudy.'); assert.equal(m.chatAsked.get(), 'should I leave early'); assert.equal(m.chatWasH.get() + m.chatSaidH.get(), 54)
+    assert.equal(scrollTos[scrollTos.length - 1], 54, 'the question on top, the answer under it'); m.setScroll(1, false); scrolls.length = 0; await until('glides', () => scrolls.length > 8, 9000); assert.equal(new Set(scrolls).size, 1, 'even steps'); m.setScroll(8, false); m.collapse()
+    // A new conversation starts empty.
+    m.press(); m.press(); phone.ask = { state: 'done', answer: 'Hi.' }; await speak('hello'); m.press(); await until('answer', () => m.ansText.get() === 'Hi.'); assert.equal(m.chatWas.get(), ''); m.collapse(); m.orbTick(); assert.equal(h.moodNow(), undefined); m.reading.baseMs = 0; m.reading.wordMs = 0
   }],
   ['crash log: says how the last run ended, and holds nothing private', async () => {
     assert.equal(box.VERSION, JSON.parse(fs.readFileSync('manifest.json', 'utf8')).version.split('+')[0])

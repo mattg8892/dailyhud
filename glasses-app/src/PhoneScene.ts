@@ -1,7 +1,8 @@
-import { Button, clipboard, Column, Dimension, Row, Scroll, Slider, Space, Text, TextField, Toast, UIScene, type UI } from 'rapp'
+import { Button, clipboard, Column, Dimension, Image, Row, Scroll, Slider, Space, Text, TextField, Toast, UIScene, type UI } from 'rapp'
 import { setKey } from './link'
 import { keysSeen } from './crown'
-import { dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
+import { helperStatus, motionLabel, nextMotion, setWho, whoLabels } from './helper'
+import { demoHelper, dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
 import { updateWeather } from './weather'
 import { saveWake, teach, teachLine, toggleVoice, voiceHelp, voiceLabel, voiceStatus, wakeName, wakeText } from './voice'
 import { tripStatus } from './trip'
@@ -12,6 +13,15 @@ const FULL = Dimension.percent(1.0)
 function Toggle(item: TopItem): UI {
   return Button({ label: topLabels[item] }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 })
     .onClick(() => { void toggleTop(item) })
+}
+
+function pickWho(i: number): void { setWho(i); demoHelper() }
+
+function Who(i: number, picture: string): UI {
+  return Column({ align: 'center' }, [
+    Image({ res: picture }).style({ width: 76, height: 76 }),
+    Button({ label: whoLabels[i] }).design({ kind: 'secondary' }).style({ width: 82, height: 40, borderRadius: 10 }).onClick(() => pickWho(i)),
+  ]).style({ width: 82 })
 }
 
 function Style(i: number): UI {
@@ -120,6 +130,20 @@ export class PhoneScene extends UIScene {
         Style(4),
         Space(4),
         Text({ str: 'Tap one and it comes up on the glasses. Turn the crown there to see the previews.' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
+        Space(20),
+        Text({ str: 'Your helper' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Space(6),
+        Row({ align: 'center', justify: 'between' }, [
+          Who(0, '@h-robot-idle.png'), Who(1, '@h-ghost-idle.png'), Who(2, '@h-alien-idle.png'), Who(3, '@h-spirit-idle.png'),
+        ]).style({ width: FULL }),
+        Space(8),
+        Button({ label: whoLabels[4] }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 }).onClick(() => pickWho(4)),
+        Space(8),
+        Button({ label: motionLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 }).onClick(() => nextMotion()),
+        Space(6),
+        Text({ str: helperStatus }).style({ width: FULL, fontSize: 15 }),
+        Space(4),
+        Text({ str: 'It sits beside the conversation: listening, thinking, talking. Picking one shows it on the glasses for a few seconds. Its animations go over to the glasses once, in the background, each time DailyHUD starts; until then you see a picture. If the glasses cannot play a smooth one, the light one is used.' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'The orb' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
         Space(6),

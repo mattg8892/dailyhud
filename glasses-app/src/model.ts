@@ -5,6 +5,7 @@ import { hushAloud, sayAloud } from './link'
 import { earLevel, startRecording, type Recording } from './recorder'
 import { alertDone, askStart, askWait, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, navStart, tidy, warm, type Place, type Draft, type Hub, type Message, type Task } from './link'
 import { mark, oops } from './blackbox'
+import { isOrb, showMood, type Mood } from './helper'
 import { distanceText, endTrip, guide, onGuide, places, setTrip, tripName } from './trip'
 
 export const CANNED = [
@@ -17,7 +18,7 @@ export const CANNED = [
   'Thanks',
 ]
 
-export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'tasks' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'card' | 'alert' | 'helpers'
+export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'tasks' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'card' | 'alert'
 // The app opens small: 'home' is the clock in the corner. A press opens 'dash', the dashboard,
 // and its buttons lead to the cards: texts, today's tasks, the calendar.
 export const nav = navigationController({ initialRoute: 'home' })
@@ -144,9 +145,9 @@ export const tilePeople = state('–')
 export const tileTasks = state('–')
 // The other dashboard styles: a count for each item, by its number in ACTIONS.dash, and a preview of the
 // highlighted one. `tones` lights the highlighted name and dims the rest.
-export const counts = ['0', '–', '–', '', '–', '–', '', ''].map(c => state(c))
-export const strips = ['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×', 'Test'].map(c => state(c))
-export const tones = [0, 1, 2, 3, 4, 5, 6, 7].map(() => state(0x2ea646))
+export const counts = ['0', '–', '–', '', '–', '–', ''].map(c => state(c))
+export const strips = ['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×'].map(c => state(c))
+export const tones = [0, 1, 2, 3, 4, 5, 6].map(() => state(0x2ea646))
 export const dashTime = state('')           // "7:46", for the big clock
 export const dashDate = state('')           // the rest of the top line
 /** The roomy preview. Two texts use the four parts; anything else is a heading and up to five lines. */
@@ -174,7 +175,15 @@ export const confirmYes = state('Send')
 export const offerAgain = state('Retry')    // Next while choosing between places
 export const useLabel = state('Done')       // the first button while dictating: Done, then Send or Ask
 export const ansTitle = state('Claude')
-export const ansText = state('')
+export const ansText = state('…')
+// The conversation box: what was said and answered before, dim, then the latest question and its answer.
+// Their heights are worked out here, so that it is known where each one starts.
+export const chatWas = state('')
+export const chatSaid = state('')
+export const chatAsked = state('')
+export const chatWasH = state(0)
+export const chatSaidH = state(0)
+export const chatAskedH = state(0)
 export const ansNext = state('Read on')
 export const peopleTitle = state('People')
 export const peopleText = state('')
@@ -199,7 +208,7 @@ export const confirmText = state('')
 export const GREEN = 0x44ff66
 export const BLACK = 0x000000
 const COUNT: Record<Route, number> = {
-  home: 1, dash: 8, helpers: 4, inbox: 5, reply: 3, dictate: 3, confirm: 2, tasks: 4, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, card: 2, alert: 1,
+  home: 1, dash: 7, inbox: 5, reply: 3, dictate: 3, confirm: 2, tasks: 4, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, card: 2, alert: 1,
 }
 
 function ringSet(n: number): State<number>[] {
@@ -211,7 +220,7 @@ function ringSet(n: number): State<number>[] {
 /** Outline color of each button, by screen. Green on the highlighted one. */
 export const rings: Record<Route, State<number>[]> = {
   people: ringSet(4), offer: ringSet(3),
-  card: ringSet(2), alert: ringSet(1), home: ringSet(1), dash: ringSet(8), helpers: ringSet(4), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
+  card: ringSet(2), alert: ringSet(1), home: ringSet(1), dash: ringSet(7), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
   confirm: ringSet(2), tasks: ringSet(4), calendar: ringSet(1), call: ringSet(3), answer: ringSet(3),
 }
 /** True when the glasses' built-in focus drives the buttons instead of this app's highlight. */
@@ -259,13 +268,7 @@ const ACTIONS: Record<Route, Array<() => void>> = {
   home: [() => openDash()],
   alert: [() => closeAlert()],
   card: [() => answerCard(), () => { void ignoreCard() }],
-  dash: [() => openTexts(), () => openCalendar('today'), () => openCalendar('tomorrow'), () => openAsk(), () => openPeople(), () => openTasks(), () => collapse(), () => openHelpers()],
-  helpers: [
-    () => { mood = (mood + 1) % MOODS.length; changeHelper(0) },
-    () => { helper = (helper + 1) % HELPERS.length; changeHelper(1) },
-    () => { look = (look + 1) % LOOKS.length; changeHelper(2) },
-    () => back(),
-  ],
+  dash: [() => openTexts(), () => openCalendar('today'), () => openCalendar('tomorrow'), () => openAsk(), () => openPeople(), () => openTasks(), () => collapse()],
   // Next is the main button, so a stray press never texts or calls anyone.
   people: [() => nextPerson(), () => textTo(), () => askCall(), () => back()],
   answer: [() => answerMore(), () => openAsk(), () => back()],
@@ -322,7 +325,7 @@ function awake(): void {
       collapse()
       if (waiting) flash('No answer, so nothing was done.', 5000)
     }
-  }, route() === 'answer' || route() === 'helpers' ? IDLE_ANSWER_MS : route() === 'dictate' || route() === 'offer' ? IDLE_DICTATED_MS : route() === 'confirm' && tripName() ? 8000 : IDLE_MS)
+  }, route() === 'answer' ? IDLE_ANSWER_MS : route() === 'dictate' || route() === 'offer' ? IDLE_DICTATED_MS : route() === 'confirm' && tripName() ? 8000 : IDLE_MS)
 }
 
 /** A press on the corner: the dashboard, with Claude highlighted, so a second press starts talking. */
@@ -336,13 +339,13 @@ function openDash(): void {
 
 // ---- Dashboard styles ------------------------------------------------------------
 
-const LIST_ORDER = [3, 0, 1, 2, 4, 5, 7, 6]       // Claude, Texts, Today, Tomorrow, People, Tasks, Test, Close
+const LIST_ORDER = [3, 0, 1, 2, 4, 5, 6]          // Claude, Texts, Today, Tomorrow, People, Tasks, Close
 export const DASH_STYLES = [
   { name: 'Side list', order: LIST_ORDER },
   { name: 'Big clock', order: LIST_ORDER },
   { name: 'HUD frame', order: LIST_ORDER },
   { name: 'Claude first', order: LIST_ORDER },
-  { name: 'Classic', order: [0, 1, 2, 3, 4, 5, 7, 6] },
+  { name: 'Classic', order: [0, 1, 2, 3, 4, 5, 6] },
 ]
 let dashStyle = 0
 export const dashStyleLabels = DASH_STYLES.map(s => state(s.name))
@@ -422,7 +425,6 @@ function showPreview(): void {
       if (tasks.length) small = [tasks[0].title, tasks[0].label || (tasks[1] ? `then ${tasks[1].title}` : '')]
       break
     }
-    case 7: head = 'Test'; lines = ['Try out the helpers']; break
     default: head = 'Close'; lines = ['Back to the clock']
   }
   const left = lines.length - 5
@@ -437,47 +439,6 @@ function showPreview(): void {
   put(pvLine1, small ? small[0] : flat(lines[0] ?? ''))
   put(pvLine2, small ? small[1] : lines[1] ? `${clip(flat(lines[1]), 30)}${more > 0 ? `  (+${more} more)` : ''}` : '')
 }
-
-// ---- Helpers: a try-out --------------------------------------------------------------
-//
-// Little characters that may take the place of the orb. This only shows them on the real lens, in every
-// mood. The glasses play the animations by themselves once they have them; how well is what this is for:
-//   smooth:  every picture, 12 a second
-//   light:   half of them, for less memory and a shorter wait
-//   still:   one picture
-
-const HELPERS = ['Robot', 'Ghost', 'Alien', 'Spirit']
-const MOODS = ['Idle', 'Listening', 'Thinking', 'Speaking', 'Happy', 'Sleeping']
-const LOOKS = ['Smooth', 'Light', 'Still']
-let helper = 0
-let mood = 0
-let look = 0
-let helperAt = 0
-export const helperTitle = state('')
-export const helperLook = state('')
-
-/** What to show, read when the screen is built: an animation cannot be changed for another once it is up. */
-export function helperNow(): { still: boolean; picture: string; motion: string } {
-  const name = `@m-${HELPERS[helper].toLowerCase()}-${MOODS[mood].toLowerCase()}`
-  return { still: look === 2, picture: `${name}.png`, motion: `${name}-${LOOKS[look].toLowerCase()}.json` }
-}
-function labelHelper(): void {
-  helperAt = Date.now()
-  put(helperTitle, `${HELPERS[helper]}  ·  ${MOODS[mood]}`)
-  put(helperLook, look === 2 ? 'Look: Still' : `Look: ${LOOKS[look]}, loading…`)
-}
-/** The glasses say whether they could play it. */
-export function helperPlays(): void {
-  if (look === 2) return
-  put(helperLook, `Look: ${LOOKS[look]}, ready in ${((Date.now() - helperAt) / 1000).toFixed(1)} s`)
-  mark(`helper ${LOOKS[look]} ready`)
-}
-export function helperFails(why: string): void {
-  put(helperLook, `Look: ${LOOKS[look]}, will not play`)
-  mark(`helper ${LOOKS[look]} failed: ${clip(why, 60)}`)
-}
-function openHelpers(): void { labelHelper(); nav.push('helpers'); enter() }
-function changeHelper(button: number): void { labelHelper(); nav.replace('helpers'); enter(button) }
 
 function openTexts(): void {
   if (messages.length === 0) {
@@ -623,7 +584,7 @@ function showDash(): void {
   put(dashDate, (topOn.time ? topParts().slice(1) : topParts()).join(' · '))
   const n = [String(messages.length), today ? String(today.length) : '–', tomorrow ? String(tomorrow.length) : '–', '', tilePeople.get(), tileTasks.get(), '']
   n.forEach((c, i) => put(counts[i], c))
-  ;['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×', 'Test'].forEach((name, i) => put(strips[i], n[i] && n[i] !== '–' ? `${name} ${n[i]}` : name))
+  ;['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×'].forEach((name, i) => put(strips[i], n[i] && n[i] !== '–' ? `${name} ${n[i]}` : name))
   if (route() === 'dash') showPreview()
 }
 
@@ -839,15 +800,48 @@ let lag1 = 0
 let lag2 = 0
 const two = (n: number): number => Math.round(n * 100) / 100
 
+let orbUp = false
+let happyUntil = 0
+let tellingUntil = 0            // about as long as the answer takes to read, and never very long
+/** Something was done for you: it is glad for a moment. */
+function happy(): void { happyUntil = Date.now() + 3000 }
+
+// A look at the character from the phone page: it goes through its moods once.
+let demoAt = 0
+const DEMO: Mood[] = ['happy', 'listening', 'thinking', 'speaking']
+const DEMO_MS = 2500
+export function demoHelper(): void {
+  if (route() !== 'home' || tripName() || thinking) return
+  talking = false
+  turn = { q: 'Is this the one?', a: '' }
+  past = undefined
+  nav.push('answer')
+  enter()
+  showAnswer('Your helper', 'This is how I look while I listen, think and talk.')
+  demoAt = Date.now()
+  setTimeout(() => { if (demoAt && route() === 'answer' && ansHead === 'Your helper') collapse(); demoAt = 0 }, DEMO_MS * DEMO.length + 500)
+}
+
+/** What the character is up to on this screen. */
+function moodFor(here: Route, hearing: boolean, working: boolean): Mood | undefined {
+  if (here === 'dictate') return hearing ? 'listening' : working ? 'thinking' : undefined
+  if (here !== 'answer') return undefined
+  if (ansHead === 'Your helper') return demoAt ? DEMO[Math.min(DEMO.length - 1, Math.floor((Date.now() - demoAt) / DEMO_MS))] : 'idle'
+  if (working) return 'thinking'
+  if (Date.now() < happyUntil) return 'happy'
+  if (arriving || deaf() || Date.now() < tellingUntil || scrollTimer !== undefined || mover !== undefined) return 'speaking'
+  return earLive ? 'listening' : 'idle'
+}
+
 export function orbTick(): void {
   const here = route()
   const hearing = (listening || earUp) && here === 'dictate'
   const working = (transcribing && here === 'dictate') || (thinking && !arriving && here === 'answer')
-  if (!hearing && !working) {
-    if (orbOn.get() !== 0) { put(orbOn, 0); put(textOn, 1) }
-    return
-  }
-  if (orbOn.get() !== 1) { put(orbOn, 1); put(textOn, 0); orbLevel = 0; lag1 = 0; lag2 = 0; orbPhase = 0 }
+  showMood(moodFor(here, hearing, working))
+  if (here === 'dictate' && (hearing || working)) { put(orbOn, 1); put(textOn, 0) } else { put(orbOn, 0); put(textOn, 1) }
+  const live = isOrb() && (hearing || working)
+  if (!live) { orbUp = false; return }
+  if (!orbUp) { orbUp = true; orbLevel = 0; lag1 = 0; lag2 = 0; orbPhase = 0 }
   if (!orbAnim) {
     put(orbScale, 1); put(ring1, 1); put(ring2, 1); put(ring3, 1)
     return
@@ -1540,7 +1534,10 @@ export const cardFont = state(32)
 export const cardLines = state(2)
 export const inboxFont = state(28)
 
-const BODY_FIT: Fit = { wrap: WRAP_CHARS, safe: LINE_CHARS, px: LINE_PX, lines: 3 }
+// Answers, in the box beside the character. What was said before them is a size smaller, and dim.
+const CHAT_FIT: Fit = { wrap: 27, safe: 24, px: 29, lines: 4 }
+export const CHAT = { view: 118, small: 27 }
+const SMALL_WRAP = 28
 
 function cardFit(): Fit {
   const f = cardFont.get()
@@ -1647,11 +1644,42 @@ function relayout(): void {
   if (here === 'inbox') {
     showInbox()
     autoScroll(true)
-  } else if (here === 'answer' && !thinking && ansFull) showAnswer(ansHead, ansFull)
+  } else if (here === 'answer' && !thinking && ansFull) showAnswer(ansHead, ansFull, true)
+}
+
+// ---- The conversation box ----
+
+interface Turn { q: string; a: string }
+let turn: Turn = { q: '', a: '' }            // the question on screen and its answer
+let past: Turn | undefined                   // the one before it, in the same conversation
+
+/** Fills in everything above the answer, and how much room each part takes. Turned page by page, there is only the answer. */
+function layChat(): void {
+  const short = (text: string, lines: number): { text: string; h: number } => {
+    const all = paginate(text, SMALL_WRAP)
+    if (!text || !flowing()) return { text: '', h: 0 }
+    const kept = all.length > lines ? `${all.slice(0, lines).join(' ').slice(0, -2)}…` : text
+    return { text: kept, h: Math.min(lines, all.length) * CHAT.small }
+  }
+  const was = short(past?.q ?? '', 2)
+  const said = short(past?.a ?? '', 3)
+  const asked = short(turn.q, 2)
+  put(chatWas, was.text); put(chatWasH, was.h)
+  put(chatSaid, said.text); put(chatSaidH, said.h)
+  put(chatAsked, asked.text); put(chatAskedH, asked.h)
+}
+
+/** Where the box starts for the answer (the question on top, or further back when it all fits), where it ends, and how many lines are unread at first. */
+function chatPlace(): { start: number; end: number; unread: number } {
+  const top = chatWasH.get() + chatSaidH.get()
+  const all = top + chatAskedH.get() + paginate(ansPages[0] ?? '', CHAT_FIT.wrap).length * CHAT_FIT.px
+  const end = Math.max(0, all - CHAT.view)
+  const start = Math.min(top, end)
+  return { start, end, unread: Math.max(1, (CHAT.view - (top - start) - chatAskedH.get()) / CHAT_FIT.px) }
 }
 
 /** What to show: the whole text (it is moved), three-line windows (they are swapped), or pages. */
-function screens(text: string, fit = BODY_FIT): string[] {
+function screens(text: string, fit = CHAT_FIT): string[] {
   if (scrollSec() <= 0) return paginate(text, fit.safe * fit.lines)
   if (flowing()) return [text.replace(/\s+/g, ' ').trim()]
   const lines = paginate(text, fit.safe)
@@ -1678,18 +1706,19 @@ function autoScroll(fresh = false): void {
   const sec = scrollSec()
   const here = route()
   if (here !== 'inbox' && here !== 'answer') return
-  const fit = here === 'inbox' ? inboxFit() : BODY_FIT
+  const fit = here === 'inbox' ? inboxFit() : CHAT_FIT
   const box = here === 'inbox' ? inboxScroller : answerScroller
+  const chat = here === 'answer' ? chatPlace() : undefined
   if (fresh || !flowing()) {
     scrolled = 0
-    nudge(() => box.scrollTo(0))
+    nudge(() => { if (chat && flowing()) box.scrollTo(chat.start, { animated: true }); else box.scrollTo(0) })
   }
   if (here === 'answer') scrollEnd = 0
   if (sec <= 0 || (here === 'answer' && thinking)) return
 
   if (flowing()) {
     const text = here === 'inbox' ? pages[0] ?? '' : ansPages[0] ?? ''
-    scrollEnd = Math.max(0, paginate(text, fit.wrap).length - fit.lines) * fit.px
+    scrollEnd = chat ? chat.end - chat.start : Math.max(0, paginate(text, fit.wrap).length - fit.lines) * fit.px
     if (scrolled >= scrollEnd) return
     const still = (): boolean => route() === here && !(here === 'answer' && thinking)
     const finish = (): void => {
@@ -1720,7 +1749,7 @@ function autoScroll(fresh = false): void {
           if (scrolled >= scrollEnd) finish()
         }, sec * 1000)
       }
-    }, (fresh ? fit.lines : 0.5) * sec * 1000)
+    }, (fresh ? chat ? chat.unread : fit.lines : 0.5) * sec * 1000)
     return
   }
 
@@ -1747,7 +1776,7 @@ function skipAhead(): boolean {
   const here = route()
   const box = here === 'inbox' ? inboxScroller : answerScroller
   // Two lines, or one when the letters are so big that two would skip past unread words.
-  const fit = here === 'inbox' ? inboxFit() : BODY_FIT
+  const fit = here === 'inbox' ? inboxFit() : CHAT_FIT
   const by = Math.min(2, fit.lines) * fit.px
   scrolled += by
   nudge(() => box.scrollBy(by, { animated: true }))
@@ -2011,7 +2040,7 @@ async function confirmGo(): Promise<void> {
   put(confirmTitle, 'Working…')
   try {
     await onYes()
-    if (goesOn) talkOn(`${told || 'Done'}. Anything else?`)
+    if (goesOn) { happy(); talkOn(`${told || 'Done'}. Anything else?`) }
     else if (told && !told.startsWith('Calling')) say(told)
   } catch (error) {
     put(confirmTitle, title)
@@ -2860,9 +2889,12 @@ function openAsk(): void {
 let ansHead = 'Claude'
 let ansFull = ''
 
-function showAnswer(title: string, text: string): void {
+function showAnswer(title: string, text: string, same = false): void {
   ansHead = title
   ansFull = text
+  if (!same) turn.a = text
+  tellingUntil = thinking || same ? 0 : Date.now() + Math.min(8000, readMs(text))
+  layChat()
   heardOut = false
   ansPages = screens(text)
   ansPage = 0
@@ -2933,6 +2965,10 @@ async function submitAsk(question: string): Promise<void> {
   mark('question sent')
   hush()
   const before = answerUnder && talking && !thinking ? ansFull : ''
+  const was: [Turn, Turn | undefined] = [turn, past]
+  // In the same conversation, the last question and answer move up and stay in sight.
+  past = !askFresh && turn.q && !thinking ? turn : undefined
+  turn = { q: question, a: '' }
   const my = ++askRun
   thinking = true
   talking = hands
@@ -2941,7 +2977,7 @@ async function submitAsk(question: string): Promise<void> {
   if (!answerUnder) nav.push('answer')
   enter()
   arriving = false
-  showAnswer('Claude is thinking…', question)
+  showAnswer('Claude is thinking…', '…')
   let title = 'Ask problem'
   let text = ''
   let drafted: Draft | undefined
@@ -2961,8 +2997,10 @@ async function submitAsk(question: string): Promise<void> {
       if (now.state !== 'done' && now.state !== 'error' && now.state !== 'idle') {
         if (now.answer.length > seen) {
           // The first words are up while the rest is still being written. Not too often: each drawing goes over Bluetooth.
+          const first = !arriving
           if (!arriving) { arriving = true; ansHead = talking ? TALK_TITLE : 'Claude'; put(ansTitle, headline()); orbTick(); mark('first words') }
           put(ansText, now.answer)
+          if (first && flowing()) nudge(() => answerScroller.scrollTo(chatWasH.get() + chatSaidH.get(), { animated: true }))
           seen = now.answer.length
           await pause(400)
           if (my !== askRun) return
@@ -3003,6 +3041,7 @@ async function submitAsk(question: string): Promise<void> {
   if (title === 'Claude' && text === '[not for me]') {
     // Claude could tell it was said to someone else: back to what was on screen, without a word.
     screenAt = Date.now()
+    ;[turn, past] = was
     showAnswer(talking ? TALK_TITLE : title, before || 'Go ahead.')
     stopScroll()
     readDue = 0                               // it has been read already

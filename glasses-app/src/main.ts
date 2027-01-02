@@ -4,6 +4,7 @@ import { GlassesScene } from './GlassesScene'
 import { loadCrownMode, loadDashStyle, loadMic, loadOrb, startOrb, standing, loadBell, loadScroll, loadTextSize, loadTop, nav, refresh, refreshAfterChange, setTemperature, tick, weatherStatus } from './model'
 import { watchWeather } from './weather'
 import { loadVoice, micState } from './voice'
+import { loadHelper, startHelper } from './helper'
 import { beat, guardTimers, oops, startBox } from './blackbox'
 import { PhoneScene } from './PhoneScene'
 
@@ -20,6 +21,7 @@ async function begin(): Promise<void> {
   try { await loadTextSize() } catch { /* first run: standard size */ }
   try { await loadMic() } catch { /* first run: the glasses mic */ }
   try { await loadOrb() } catch { /* first run: orb moves */ }
+  try { await loadHelper() } catch { /* first run: the ghost */ }
   startOrb()
   try { await loadDashStyle() } catch { /* first run: the side list */ }
   try { await loadBell() } catch { /* first run: bell on */ }
@@ -32,6 +34,7 @@ async function begin(): Promise<void> {
       console.log(`[dailyhud] ${on} screen failed: ${String((error as Error)?.message ?? error)}`)
     }
   }
+  startHelper()
   tick()
   try { await loadVoice() } catch { /* first run: off */ }
   watchWeather(setTemperature, status => weatherStatus.set(status))

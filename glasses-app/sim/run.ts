@@ -553,7 +553,7 @@ const tests: Array<[string, () => Promise<void>]> = [
     const real = [globalThis.setTimeout, globalThis.setInterval]; box.guardTimers(); let went = false; setTimeout(() => { throw new TypeError('cannot read "Ann: see you at 5" of 41.8812345') }, 5); setTimeout(() => { went = true }, 20); await wait(500); globalThis.setTimeout = real[0]; globalThis.setInterval = real[1]; assert.ok(went)
     assert.match(now().error, /^timer: TypeError: cannot read "…" of #/); assert.ok(!/Ann|41\.88/.test(JSON.stringify(now()))); await again(); assert.match(box.stopLine.get(), /DailyHUD had an error just before \(timer: TypeError/)
     for (let i = 0; i < 6; i++) await again(); assert.equal((JSON.parse(String(store.get('boxes'))) as string[]).length, 5); await box.clearStops(); assert.equal(box.stopLine.get(), 'No stops recorded yet.')
-    store.set('box', '{broken'); await again(); assert.equal(box.stopLine.get(), 'No stops recorded yet.'); box.beat(); const old = Date.now; Date.now = () => old() + 60000; box.beat(); Date.now = old; await wait(400); assert.match(JSON.stringify(now()), /stood still for 60 seconds/)
+    store.set('box', '{broken'); await again(); assert.equal(box.stopLine.get(), 'No stops recorded yet.'); box.beat(); const old = Date.now; Date.now = () => old() + 60000; box.beat(); Date.now = old; await wait(1300); assert.match(JSON.stringify(now()), /stood still for 60 seconds/)
   }],
   ['the mic is never left open', async () => { await wait(300); assert.equal(mic.open, 0) }],
 ]

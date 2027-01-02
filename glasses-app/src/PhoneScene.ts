@@ -2,7 +2,7 @@ import { Button, clipboard, Column, Dimension, Image, Row, Scroll, Slider, Space
 import { setKey } from './link'
 import { keysSeen } from './crown'
 import { helperStatus, motionLabel, nextMotion, setWho, whoLabels } from './helper'
-import { demoHelper, dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
+import { toneLabel, toggleTone, demoHelper, dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
 import { updateWeather } from './weather'
 import { saveWake, teach, teachLine, toggleVoice, voiceHelp, voiceLabel, voiceStatus, wakeName, wakeText } from './voice'
 import { tripStatus } from './trip'
@@ -188,6 +188,11 @@ export class PhoneScene extends UIScene {
         ]).style({ width: FULL }),
         Space(4),
         Text({ str: 'Sets the size of new-text pop-ups and of the Texts screen. Bigger letters show fewer lines at once, and longer texts scroll.' })
+          .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
+        Space(8),
+        Button({ label: toneLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 }).onClick(() => toggleTone()),
+        Space(4),
+        Text({ str: 'For texts, pop-ups and answers. Soft uses less light, so letters glow less and look finer. The glasses have only one letter thickness.' })
           .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'Top line on the glasses' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),

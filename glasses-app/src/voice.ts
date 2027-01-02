@@ -252,7 +252,7 @@ const BUTTONS: Partial<Record<Route, Array<[RegExp, number | Act]>>> = {
   dictate: [[SEND, 0], [YES, 0], [/^(add|add it|ask|ask it)$/, 0], [AGAIN, 1], [NO, 2], [BACK, 2]],
   confirm: [[YES, 0], [SEND, 0], [/^(complete|complete it|end|end it|end directions|call|call them|call (him|her))$/, 0], [NO, 1], [BACK, 1]],
   offer: [[YES, 0], [SEND, 0], [/^(call|call them|call (him|her)|add it|end|end it|go|take me there|start)$/, 0], [AGAIN, 1], [NEXT, 1], [NO, 2], [BACK, 2]],
-  answer: [[/^(read on|keep going|continue|go on|more|next)$/, () => { if (spoken.moreToRead()) run('answer', 0) }], [/^(follow up|follow up question|ask again|another question)$/, 1], [BACK, 2]],
+  answer: [[/^(read on|keep going|continue|go on|more|next)$/, () => { if (spoken.moreToRead()) run('answer', 0) }], [/^(reply|follow up|follow up question|ask again|another question)$/, 1], [BACK, 2]],
   people: [[NEXT, 0], [/^(text|text them|text (him|her)|message)$/, 1], [/^(call|call them|call (him|her))$/, 2], [BACK, 3]],
   dash: [[BACK, 6]],
 }
@@ -329,7 +329,7 @@ const LEAVE = /^(close|close it|close that|exit|dismiss|cancel|stop|never ?mind|
 function reply(text: string, here: Route, asked: boolean): Act | undefined {
   const t = tidy(text)
   if (LEAVE.test(t) && here === 'answer') return () => spoken.done()
-  if (here === 'answer' && /^((go )?back|read on|follow up)$/.test(t)) return command(text, here)
+  if (here === 'answer' && /^((go )?back|read on|reply|follow up)$/.test(t)) return command(text, here)
   // Claude asked something: "tomorrow", "no" and "yes" are the answer to it, not commands.
   if (asked) return t ? () => spoken.ask(text.trim()) : undefined
   const act = here === 'answer' && NO.test(t) ? () => spoken.done() : command(text, here)

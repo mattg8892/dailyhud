@@ -1536,7 +1536,7 @@ export const inboxFont = state(28)
 
 // Answers, in the box beside the character. What was said before them is a size smaller, and dim.
 const CHAT_FIT: Fit = { wrap: 27, safe: 24, px: 29, lines: 4 }
-export const CHAT = { view: 118, small: 27 }
+export const CHAT = { view: 134, small: 27 }
 const SMALL_WRAP = 28
 
 function cardFit(): Fit {
@@ -1549,6 +1549,22 @@ function inboxFit(): Fit {
   const f = inboxFont.get()
   const px = Math.round(LINE_PX * f / 28)
   return { wrap: Math.floor(WRAP_CHARS * 28 / f), safe: Math.floor(LINE_CHARS * 28 / f), px, lines: Math.max(1, Math.floor(112 / px)) }
+}
+
+// The lens font comes in one thickness only. "Soft" is the same letters with less light: they glow less, so they look finer.
+const TONES = { bold: 0x44ff66, soft: 0x36c850 }
+export const readTone = state(TONES.bold)
+export const toneLabel = state('Text style: bold')
+
+function setTone(soft: boolean): void {
+  put(readTone, soft ? TONES.soft : TONES.bold)
+  put(toneLabel, `Text style: ${soft ? 'soft' : 'bold'}`)
+}
+
+export function toggleTone(): void {
+  const soft = readTone.get() === TONES.bold
+  setTone(soft)
+  void storage.set('textSoft', soft).catch(() => undefined)
 }
 
 /** Sets the size. `save` is false while the slider is still being dragged. */
@@ -1569,6 +1585,7 @@ export function nudgeTextSize(step: 1 | -1): void {
 }
 
 export async function loadTextSize(): Promise<void> {
+  setTone(await storage.get('textSoft') === true)
   const saved = await storage.get('textSteps')
   setTextSize(typeof saved === 'number' ? saved : TEXT_START, false)
 }

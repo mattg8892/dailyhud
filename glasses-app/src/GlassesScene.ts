@@ -8,7 +8,7 @@ import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pv
 import { noteKey } from './crown'
 import { hint, hintOn, pressed } from './model'
 import { micDot } from './voice'
-import { CHAT, chatAsked, chatAskedH, chatSaid, chatSaidH, chatWas, chatWasH } from './model'
+import { readTone, CHAT, chatAsked, chatAskedH, chatSaid, chatSaidH, chatWas, chatWasH } from './model'
 import { helperOn, motionFails, motionReady, motions, orbShown, stillOn, stillPic, type Motion } from './helper'
 import { mark, oops } from './blackbox'
 
@@ -32,7 +32,7 @@ const BODY4 = { width: FULL, height: 116, fontSize: 22 }   // four smaller lines
 // glasses' own focus, so the crown keeps moving the highlight between buttons.
 function Reader(text: State<string>, controller: ScrollController, fontSize: number | State<number> = 28): UI {
   return Scroll({ axis: 'vertical', controller }, [
-    Text({ str: text }).style({ width: FULL, fontSize }),
+    Text({ str: text }).style({ width: FULL, fontSize, textColor: readTone }),
   ]).style({ width: FULL, height: 112, focusable: false })
 }
 
@@ -166,9 +166,9 @@ function CardBox(controller: ScrollController): UI {
       Stack({}, []).style({ width: FULL, height: FULL, background: BLACK, borderRadius: 11 }),
     ]).style({ width: FULL, height: FULL, padding: 3, background: GREEN, borderRadius: 14, opacity: cardFrame }),
     Stack({}, [
-      Text({ str: cardShort, maxLines: cardLines, align: 'center', gravity: 'center' }).style({ width: 456, height: 84, fontSize: cardFont, textColor: GREEN }),
+      Text({ str: cardShort, maxLines: cardLines, align: 'center', gravity: 'center' }).style({ width: 456, height: 84, fontSize: cardFont, textColor: readTone }),
       Scroll({ axis: 'vertical', controller }, [
-        Text({ str: cardLong, align: 'center', gravity: 'topCenter' }).style({ width: 456, fontSize: cardFont, textColor: GREEN }),
+        Text({ str: cardLong, align: 'center', gravity: 'topCenter' }).style({ width: 456, fontSize: cardFont, textColor: readTone }),
       ]).style({ width: 456, height: 84, focusable: false }),
     ]).style({ width: 480, height: 98, padding: { left: 12, top: 7, right: 12, bottom: 7 } }),
   ]).style({ width: 480, height: 98 })
@@ -521,7 +521,7 @@ function ChatBox(): UI {
       Text({ str: chatWas, maxLines: 2, align: 'end' }).style({ width: 354, height: chatWasH, fontSize: 20, textColor: DIM }),
       Text({ str: chatSaid, maxLines: 3 }).style({ width: 354, height: chatSaidH, fontSize: 20, textColor: DIM }),
       Text({ str: chatAsked, maxLines: 2, align: 'end' }).style({ width: 354, height: chatAskedH, fontSize: 20, textColor: DIM }),
-      Text({ str: ansText }).style({ width: 354, fontSize: 22, textColor: GREEN }),
+      Text({ str: ansText }).style({ width: 354, fontSize: 22, textColor: readTone }),
     ]).style({ width: 354 }),
   ]).style({ width: 354, height: CHAT.view, focusable: false })
 }
@@ -545,7 +545,7 @@ function Helper(): UI {
   ]).style({ width: 124, height: 124, translateX: 10, translateY: 40 })
 }
 
-// Claude's answer. "Follow up" stays in the same conversation.
+// Claude's answer. "Reply" stays in the same conversation.
 function Answer(): UI {
   return Column({}, [
     Titled(ansTitle),
@@ -553,17 +553,18 @@ function Answer(): UI {
     Row({}, [
       Space(132),                                  // the character is here: see Helper
       Stack({}, [
-        Image({ res: '@chat-frame.svg' }).style({ width: 376, height: 128 }),
+        Image({ res: '@chat-frame.svg' }).style({ width: 376, height: 142 }),
         ChatBox(),
-      ]).style({ width: 376, height: 128 }),
+      ]).style({ width: 376, height: 142 }),
     ]),
     Space(2),
     Row({ align: 'center' }, [
-      Key('answer', 0, ansNext, 164),
+      Space(150),                                  // centered under the box
+      Key('answer', 0, ansNext, 108, 18, 30),
       Space(8),
-      Key('answer', 1, 'Follow up', 164),
+      Key('answer', 1, 'Reply', 108, 18, 30),
       Space(8),
-      Key('answer', 2, 'Back', 164),
+      Key('answer', 2, 'Back', 108, 18, 30),
     ]),
   ]).theme({ textColor: GREEN }).style(SCREEN)
 }

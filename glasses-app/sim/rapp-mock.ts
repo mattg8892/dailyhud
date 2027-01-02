@@ -21,7 +21,7 @@ export function navigationController(o: { initialRoute: string }) {
   let stack = [o.initialRoute]
   return {
     current: () => ({ name: stack[stack.length - 1] }), push: (n: string) => { stack.push(n) },
-    pop: () => { if (stack.length < 2) throw new Error('nothing to go back to'); stack.pop() }, reset: (n: string) => { stack = [n] }, depth: () => stack.length,
+    pop: () => { if (stack.length < 2) throw new Error('nothing to go back to'); stack.pop() }, reset: (n: string) => { stack = [n] }, replace: (n: string) => { stack[stack.length - 1] = n }, depth: () => stack.length,
   }
 }
 export const scrolls: number[] = []

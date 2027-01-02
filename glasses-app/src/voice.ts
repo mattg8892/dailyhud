@@ -255,7 +255,7 @@ const BUTTONS: Partial<Record<Route, Array<[RegExp, number | Act]>>> = {
   answer: [[/^(read on|keep going|continue|go on|more|next)$/, () => { if (spoken.moreToRead()) run('answer', 0) }], [/^(follow up|follow up question|ask again|another question)$/, 1], [BACK, 2]],
   people: [[NEXT, 0], [/^(text|text them|text (him|her)|message)$/, 1], [/^(call|call them|call (him|her))$/, 2], [BACK, 3]],
   dash: [[BACK, 6], [/^test$/, 7]],
-  helpers: [[/^next$/, 0], [/^look$/, 1], [BACK, 2]],
+  helpers: [[/^(mood|next)$/, 0], [/^who$/, 1], [/^look$/, 2], [BACK, 3]],
 }
 
 /** Places to go, from anywhere. */

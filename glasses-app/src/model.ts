@@ -199,7 +199,7 @@ export const confirmText = state('')
 export const GREEN = 0x44ff66
 export const BLACK = 0x000000
 const COUNT: Record<Route, number> = {
-  home: 1, dash: 8, helpers: 3, inbox: 5, reply: 3, dictate: 3, confirm: 2, tasks: 4, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, card: 2, alert: 1,
+  home: 1, dash: 8, helpers: 4, inbox: 5, reply: 3, dictate: 3, confirm: 2, tasks: 4, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, card: 2, alert: 1,
 }
 
 function ringSet(n: number): State<number>[] {
@@ -211,7 +211,7 @@ function ringSet(n: number): State<number>[] {
 /** Outline color of each button, by screen. Green on the highlighted one. */
 export const rings: Record<Route, State<number>[]> = {
   people: ringSet(4), offer: ringSet(3),
-  card: ringSet(2), alert: ringSet(1), home: ringSet(1), dash: ringSet(8), helpers: ringSet(3), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
+  card: ringSet(2), alert: ringSet(1), home: ringSet(1), dash: ringSet(8), helpers: ringSet(4), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
   confirm: ringSet(2), tasks: ringSet(4), calendar: ringSet(1), call: ringSet(3), answer: ringSet(3),
 }
 /** True when the glasses' built-in focus drives the buttons instead of this app's highlight. */
@@ -260,7 +260,12 @@ const ACTIONS: Record<Route, Array<() => void>> = {
   alert: [() => closeAlert()],
   card: [() => answerCard(), () => { void ignoreCard() }],
   dash: [() => openTexts(), () => openCalendar('today'), () => openCalendar('tomorrow'), () => openAsk(), () => openPeople(), () => openTasks(), () => collapse(), () => openHelpers()],
-  helpers: [() => nextHelper(), () => nextLook(), () => back()],
+  helpers: [
+    () => { mood = (mood + 1) % MOODS.length; changeHelper(0) },
+    () => { helper = (helper + 1) % HELPERS.length; changeHelper(1) },
+    () => { look = (look + 1) % LOOKS.length; changeHelper(2) },
+    () => back(),
+  ],
   // Next is the main button, so a stray press never texts or calls anyone.
   people: [() => nextPerson(), () => textTo(), () => askCall(), () => back()],
   answer: [() => answerMore(), () => openAsk(), () => back()],
@@ -435,25 +440,44 @@ function showPreview(): void {
 
 // ---- Helpers: a try-out --------------------------------------------------------------
 //
-// Little characters that may take the place of the orb. This only shows them on the real lens, in three
-// ways of drawing, to see which ones read well there.
+// Little characters that may take the place of the orb. This only shows them on the real lens, in every
+// mood. The glasses play the animations by themselves once they have them; how well is what this is for:
+//   smooth:  every picture, 12 a second
+//   light:   half of them, for less memory and a shorter wait
+//   still:   one picture
 
-const HELPERS = ['Robot', 'Sloth', 'Ghost']
-const LOOKS = [['3d', '3D'], ['soft', 'Soft'], ['flat', 'Flat']]
+const HELPERS = ['Robot', 'Ghost', 'Alien', 'Spirit']
+const MOODS = ['Idle', 'Listening', 'Thinking', 'Speaking', 'Happy', 'Sleeping']
+const LOOKS = ['Smooth', 'Light', 'Still']
 let helper = 0
+let mood = 0
 let look = 0
-export const helperPic = state('@helper-robot-3d.png')
-export const helperTitle = state('Robot')
-export const helperLook = state('3D')
+let helperAt = 0
+export const helperTitle = state('')
+export const helperLook = state('')
 
-function showHelper(): void {
-  put(helperPic, `@helper-${HELPERS[helper].toLowerCase()}-${LOOKS[look][0]}.png`)
-  put(helperTitle, `${HELPERS[helper]}  ·  ${helper + 1} of ${HELPERS.length}`)
-  put(helperLook, `Look: ${LOOKS[look][1]}`)
+/** What to show, read when the screen is built: an animation cannot be changed for another once it is up. */
+export function helperNow(): { still: boolean; picture: string; motion: string } {
+  const name = `@m-${HELPERS[helper].toLowerCase()}-${MOODS[mood].toLowerCase()}`
+  return { still: look === 2, picture: `${name}.png`, motion: `${name}-${LOOKS[look].toLowerCase()}.json` }
 }
-function openHelpers(): void { showHelper(); nav.push('helpers'); enter() }
-function nextHelper(): void { helper = (helper + 1) % HELPERS.length; showHelper() }
-function nextLook(): void { look = (look + 1) % LOOKS.length; showHelper() }
+function labelHelper(): void {
+  helperAt = Date.now()
+  put(helperTitle, `${HELPERS[helper]}  ·  ${MOODS[mood]}`)
+  put(helperLook, look === 2 ? 'Look: Still' : `Look: ${LOOKS[look]}, loading…`)
+}
+/** The glasses say whether they could play it. */
+export function helperPlays(): void {
+  if (look === 2) return
+  put(helperLook, `Look: ${LOOKS[look]}, ready in ${((Date.now() - helperAt) / 1000).toFixed(1)} s`)
+  mark(`helper ${LOOKS[look]} ready`)
+}
+export function helperFails(why: string): void {
+  put(helperLook, `Look: ${LOOKS[look]}, will not play`)
+  mark(`helper ${LOOKS[look]} failed: ${clip(why, 60)}`)
+}
+function openHelpers(): void { labelHelper(); nav.push('helpers'); enter() }
+function changeHelper(button: number): void { labelHelper(); nav.replace('helpers'); enter(button) }
 
 function openTexts(): void {
   if (messages.length === 0) {

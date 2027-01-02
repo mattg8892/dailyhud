@@ -1,10 +1,10 @@
-import { Column, Dimension, Image, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
+import { Column, Dimension, Image, Lottie, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
   BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmScroller, confirmText, confirmTitle, offerScroller,
   confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
-import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pvLine1, pvLine2, pvText, pvWho, strips, tones, helperLook, helperPic, helperTitle } from './model'
+import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pvLine1, pvLine2, pvText, pvWho, strips, tones, helperFails, helperLook, helperNow, helperPlays, helperTitle } from './model'
 import { noteKey } from './crown'
 import { hint, hintOn, pressed } from './model'
 import { micDot } from './voice'
@@ -395,22 +395,33 @@ function Dash(): UI {
   return ClassicDash()
 }
 
+function HelperPicture(): UI {
+  const now = helperNow()
+  if (now.still) return Image({ res: now.picture }).style({ width: 160, height: 160 })
+  return Lottie({ res: now.motion, autoplay: true, loop: true })
+    .style({ width: 160, height: 160 })
+    .onEvent('lottieReady', () => helperPlays())
+    .onEvent('lottieError', error => helperFails(String((error as { code?: unknown })?.code ?? 'unknown')))
+}
+
 // A try-out of the helpers, at the size and place one would have beside a conversation.
 function Helpers(): UI {
   return Row({ align: 'center' }, [
-    Image({ res: helperPic }).style({ width: 172, height: 172 }),
-    Space(12),
+    HelperPicture(),
+    Space(16),
     Column({}, [
       Titled2(helperTitle),
       Text({ str: helperLook, maxLines: 1 }).style({ width: 324, height: 30, fontSize: 20, textColor: DIM }),
       Text({ str: 'This is how words would look beside me.', maxLines: 2 }).style({ width: 324, height: 70, fontSize: 24 }),
       Space(8),
       Row({ align: 'center' }, [
-        Key('helpers', 0, 'Next', 100),
-        Space(8),
-        Key('helpers', 1, 'Look', 100),
-        Space(8),
-        Key('helpers', 2, 'Back', 100),
+        Key('helpers', 0, 'Mood', 78, 18),
+        Space(4),
+        Key('helpers', 1, 'Who', 78, 18),
+        Space(4),
+        Key('helpers', 2, 'Look', 78, 18),
+        Space(4),
+        Key('helpers', 3, 'Back', 78, 18),
       ]),
     ]).style({ width: 324, height: 190 }),
   ]).theme({ textColor: GREEN }).style(SCREEN)

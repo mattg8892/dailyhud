@@ -1,13 +1,13 @@
 import { Column, Dimension, ForEach, Image, Lottie, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
-  BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmScroller, confirmText, confirmTitle, offerScroller,
-  confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
+  BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansText, ansTitle, bellCount, bellOn, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmScroller, confirmText, confirmTitle, offerScroller,
+  confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbScale, ring1, ring2, ring3, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
 import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pvLine1, pvLine2, pvText, pvWho, strips, tones } from './model'
 import { noteKey, realTurn } from './crown'
 import { hint, hintOn, pressed } from './model'
-import { CHAT_HOME, WIDTHS, chatBody, chatFont, chatHead, chatSmall, frameOn, room, shows } from './model'
+import { CHAT_HOME, WIDTHS, chatBody, chatFont, chatHead, chatSmall, frameOn, markOn, room, shows } from './model'
 import { micDot } from './voice'
 import { readTone, CHAT, chatAsked, chatAskedH, chatSaid, chatSaidH, chatWas, chatWasH } from './model'
 import { helperOn, motionFails, motionReady, motions, orbShown, stillOn, stillPic, type Motion } from './helper'
@@ -27,44 +27,34 @@ const DIM = 0x2ea646          // a dimmer green, for what matters less
 const EDGE = { left: 16, top: 8, right: 16, bottom: 8 }
 const SCREEN = { width: FULL, height: FULL, padding: EDGE, background: BLACK }
 
-// A command is a word with a thin line under it. The one a press will run has a bold bright bar there
-// instead: the same mark the dashboard uses.
-function Key(screen: Route, i: number, label: string | State<string>, width: number, fontSize = 20, height = 44): UI {
-  const line = width - 16
+// Every piece of a screen is sent to the glasses when it opens, so each is made of as few as will do.
+//
+// A command is a word with a line under it: a dark one, or a bright one under what a press will run.
+function Key(screen: Route, i: number, label: string | State<string>): UI {
   return Column({ align: 'center', justify: 'end' }, [
-    Text({ str: label, maxLines: 1 }).style({ fontSize, textColor: GREEN }),
-    Space(height > 40 ? 4 : 1),
-    Stack({}, []).style({ width: line, height: 4, borderRadius: 2, background: { normal: rings[screen][i], focused: GREEN } }),
-    Stack({}, []).style({ width: line, height: 2, background: DIM }),
-  ]).style({ width, height, focusable: builtInFocus }).onClick(() => tap(screen, i))
+    Text({ str: label, maxLines: 1 }).style({ fontSize: 18, textColor: GREEN }),
+    Stack({}, []).style({ width: 92, height: 4, borderRadius: 2, background: rings[screen][i] }),
+  ]).style({ width: 116, height: 30 }).onClick(() => tap(screen, i))
 }
 
-/** A small button that is only there when it makes sense: left out, it takes no room. */
+/** One that is only there when it makes sense: left out, it takes no room. */
 function Opt(screen: Route, i: number, label: string | State<string>): UI {
-  return Stack({}, [
-    Key(screen, i, label, WIDTHS[screen] ?? 62, 18, 30),
-  ]).style({ width: room[screen]?.[i] ?? 62, height: 30, opacity: shows[screen]?.[i] ?? 1 })
+  const wide = WIDTHS[screen] ?? 62
+  return Column({ align: 'center', justify: 'end' }, [
+    Text({ str: label, maxLines: 1 }).style({ fontSize: 18, textColor: GREEN }),
+    Stack({}, []).style({ width: wide - 16, height: 4, borderRadius: 2, background: rings[screen][i] }),
+  ]).style({ width: room[screen]?.[i] ?? wide, height: 30, opacity: shows[screen]?.[i] ?? 1 }).onClick(() => tap(screen, i))
 }
 
-// Every screen for talking or looking something up has the same shape: a title, the character on the left
-// (see Helper), a box with the words, and small buttons centered under the box.
+// Every screen for talking or looking something up has the same shape: a title, the character on the left, a box
+// with the words, and small buttons centered under the box. The character, the outline of the box and voice
+// control's mark are always up (see buildContent), so they are not part of it.
 function Framed(title: State<string> | string, inside: () => UI, under: () => UI): UI {
-  return Column({}, [
-    Titled(title),
-    Space(2),
-    Boxed(inside),
-    Space(2),
-    Row({}, [Space(132), under()]),
+  return Column({ align: 'end' }, [
+    Text({ str: title, maxLines: 1 }).style({ width: 508, height: 30, padding: { left: 0, top: 0, right: 22, bottom: 0 }, fontSize: 22 }),
+    Stack({}, [inside()]).style({ width: 376, height: 144 }),
+    under(),
   ]).theme({ textColor: GREEN }).style(SCREEN)
-}
-
-function Boxed(inside: () => UI): UI {
-  return Row({}, [
-    Space(132),
-    Stack({}, [
-      inside(),                                    // the outline is always up: see buildContent
-    ]).style({ width: 376, height: 142 }),
-  ])
 }
 const UNDER = { width: 376, height: 30 }
 
@@ -97,15 +87,6 @@ function Orb(size: number, live: boolean): UI {
       .style({ width: size, height: size })
 }
 
-// The words while dictating have two faces: a few of them while the mic is open or Claude is thinking, and
-// then the whole text, which moves when it is long. Only one of the two is lit at a time.
-function Words(): UI {
-  return Stack({}, [
-    Stack({}, [BoxReader(dictText, dictScroller)]).style({ width: 354, height: CHAT.view, opacity: textOn }),
-    Text({ str: dictText, maxLines: 4 }).style({ width: 354, height: CHAT.view, fontSize: 24, textColor: GREEN, opacity: orbOn }),
-  ]).style({ width: 354, height: CHAT.view })
-}
-
 // The top half of a tile: a live number, or the orb on the Claude tile.
 function TileHead(top: State<string> | string | undefined, size: number): UI {
   return top === undefined ? Orb(44, false) : Text({ str: top, maxLines: 1 }).style({ fontSize: size, textColor: GREEN })
@@ -118,8 +99,8 @@ function Tile(i: number, top: State<string> | string | undefined, name: string, 
     Stack({}, [TileHead(top, size)]).style({ width, height: 46 }),
     Text({ str: name, maxLines: 1 }).style({ fontSize: 18, textColor: DIM }),
     Space(5),
-    Stack({}, []).style({ width: Math.min(56, width - 12), height: 5, borderRadius: 3, background: { normal: rings.dash[i], focused: GREEN } }),
-  ]).style({ width, height: 84, focusable: builtInFocus }).onClick(() => tap('dash', i))
+    Stack({}, []).style({ width: Math.min(56, width - 12), height: 5, borderRadius: 3, background: rings.dash[i] }),
+  ]).style({ width, height: 84 }).onClick(() => tap('dash', i))
 }
 
 // The time, date and temperature. The very same line, in the very same place, on the collapsed
@@ -129,14 +110,6 @@ function Mic(): UI {
   return Image({ res: '@mic.svg' }).style({ width: 13, height: 20, opacity: micDot })
 }
 
-/** The top row of a screen that has a title instead of the time. */
-function Titled(str: State<string> | string): UI {
-  return Row({ align: 'center' }, [
-    Text({ str, maxLines: 1 }).style({ width: 486, height: 28, fontSize: 22 }),
-    Space(6),
-    Mic(),
-  ]).style({ width: 508, height: 28 })
-}
 
 function TopLine(line: State<string> = cornerLine): UI {
   // The bell and its count sit at the right-hand end. The same width is left empty at the other
@@ -181,9 +154,9 @@ function Home(): UI {
 // Whatever comes in, the character says it: who it is from on top, the words in a speech bubble that flashes, and
 // what to do about it. The words have two faces, and only one ever holds them: a short text stands still in the
 // middle, a long one is in an area the app moves. Only the outline flashes, so they can be read from the start.
-function Bubble(controller: ScrollController): UI {
-  return Row({}, [
-    Space(118),
+function Bubble(from: State<string>, controller: ScrollController, under: () => UI): UI {
+  return Column({ align: 'end' }, [
+    Text({ str: from, maxLines: 1 }).style({ width: 508, height: 30, padding: { left: 0, top: 0, right: 22, bottom: 0 }, fontSize: 26, textColor: GREEN }),
     Stack({}, [
       Image({ res: '@bubble.svg' }).style({ width: 390, height: 142, opacity: cardFrame }),
       Stack({}, [
@@ -192,43 +165,25 @@ function Bubble(controller: ScrollController): UI {
           Text({ str: cardLong, align: 'center', gravity: 'topCenter' }).style({ width: 348, fontSize: cardFont, textColor: readTone }),
         ]).style({ width: 348, height: 126, focusable: false }),
       ]).style({ width: 390, height: 142, padding: { left: 27, top: 8, right: 15, bottom: 8 } }),
-    ]).style({ width: 390, height: 142 }),
-  ])
+    ]).style({ width: 390, height: 144 }),
+    under(),
+  ]).style(SCREEN)
 }
 
-/** The name above a bubble, larger than a title. */
-function From(str: State<string>): UI {
-  return Row({ align: 'center' }, [
-    Text({ str, maxLines: 1 }).style({ width: 486, height: 32, fontSize: 26, textColor: GREEN }),
-    Space(6),
-    Mic(),
-  ]).style({ width: 508, height: 30 })
-}
 
 // A new text: Reply or Ignore.
 function Card(): UI {
-  return Column({}, [
-    From(cardWho),
-    Bubble(cardScroller),
-    Space(2),
-    Row({}, [Space(132), Row({ align: 'center', justify: 'center' }, [
-      Key('card', 0, 'Reply', 108, 18, 30),
-      Space(8),
-      Key('card', 1, 'Ignore', 108, 18, 30),
-    ]).style(UNDER)]),
-  ]).style(SCREEN)
+  return Bubble(cardWho, cardScroller, () => Row({ align: 'center', justify: 'center' }, [
+    Key('card', 0, 'Reply'),
+    Key('card', 1, 'Ignore'),
+  ]).style(UNDER))
 }
 
 // A notification from another app: the app's name on top and one choice.
 function AlertCard(): UI {
-  return Column({}, [
-    From(cardWho),
-    Bubble(alertScroller),
-    Space(2),
-    Row({}, [Space(132), Row({ align: 'center', justify: 'center' }, [
-      Key('alert', 0, 'Close', 108, 18, 30),
-    ]).style(UNDER)]),
-  ]).style(SCREEN)
+  return Bubble(cardWho, alertScroller, () => Row({ align: 'center', justify: 'center' }, [
+    Key('alert', 0, 'Close'),
+  ]).style(UNDER))
 }
 
 // ---- The dashboard, in five styles -----------------------------------------------------------
@@ -241,7 +196,7 @@ function Line(width: number, height: number): UI {
 
 /** The bar under the highlighted item. */
 function Bar(i: number, width: number, height = 4): UI {
-  return Stack({}, []).style({ width, height, borderRadius: 2, background: { normal: rings.dash[i], focused: GREEN } })
+  return Stack({}, []).style({ width, height, borderRadius: 2, background: rings.dash[i] })
 }
 
 // A name with its count at the far end; the highlighted one is bright, with a mark before it and a bar under it.
@@ -255,14 +210,14 @@ function Item(i: number, width: number, fontSize: number, height: number): UI {
     Stack({ gravity: 'topEnd' }, [
       Text({ str: counts[i], maxLines: 1 }).style({ fontSize, textColor: tones[i] }),
     ]).style({ width: 36, height }),
-  ]).style({ width, height, focusable: builtInFocus }).onClick(() => tap('dash', i))
+  ]).style({ width, height }).onClick(() => tap('dash', i))
 }
 
 function CloseMark(): UI {
   return Column({ align: 'center' }, [
     Text({ str: '×', maxLines: 1 }).style({ height: 26, fontSize: 24, textColor: tones[6] }),
     Bar(6, 20),
-  ]).style({ width: 28, height: 30, focusable: builtInFocus }).onClick(() => tap('dash', 6))
+  ]).style({ width: 28, height: 30 }).onClick(() => tap('dash', 6))
 }
 
 // A. The list down the left, and a roomy preview of the highlighted item beside it.
@@ -325,7 +280,7 @@ function StripItem(i: number, width: number): UI {
   return Column({ align: 'center' }, [
     Text({ str: strips[i], maxLines: 1 }).style({ height: 27, fontSize: 18, textColor: tones[i] }),
     Bar(i, width - 8),
-  ]).style({ width, height: 32, focusable: builtInFocus }).onClick(() => tap('dash', i))
+  ]).style({ width, height: 32 }).onClick(() => tap('dash', i))
 }
 
 function Tick(): UI {
@@ -371,7 +326,7 @@ function OrbDash(): UI {
         Orb(96, false),
         Text({ str: 'Claude', maxLines: 1 }).style({ height: 36, fontSize: 28, textColor: tones[3] }),
         Bar(3, 92, 5),
-      ]).style({ width: 128, height: 168, focusable: builtInFocus }).onClick(() => tap('dash', 3)),
+      ]).style({ width: 128, height: 168 }).onClick(() => tap('dash', 3)),
       Space(14),
       Column({}, [
         Space(4),
@@ -413,37 +368,31 @@ function ClassicDash(): UI {
 // counts. The crown goes over them and the box shows what is behind each; a press opens it.
 function Icon(i: number, res: string): UI {
   return Column({ align: 'center' }, [
-    Row({ align: 'center', justify: 'center' }, [
+    Row({ align: 'center', justify: 'between' }, [
       Image({ res }).style({ width: 20, height: 20 }),
-      Space(5),
       Text({ str: counts[i], maxLines: 1 }).style({ width: 22, fontSize: 20, textColor: GREEN }),
-    ]).style({ width: 56, height: 25 }),
+    ]).style({ width: 47, height: 25 }),
     Bar(i, 48, 3),
-  ]).style({ width: 56, height: 28, focusable: builtInFocus }).onClick(() => tap('dash', i))
+  ]).style({ width: 56, height: 28 }).onClick(() => tap('dash', i))
 }
 
 function ChatHome(): UI {
-  return Column({}, [
+  return Column({ align: 'end' }, [
     Row({ align: 'center' }, [
       Text({ str: dashTitle, maxLines: 1 }).style({ width: 315, height: 26, fontSize: 18, textColor: DIM }),
       Icon(0, '@i-texts.svg'),
       Icon(1, '@i-events.svg'),
       Icon(5, '@i-tasks.svg'),
-      Space(12),
-      Mic(),
-    ]).style({ width: 508, height: 28 }),
-    Space(2),
-    Boxed(() => Column({}, [
-      Text({ str: chatHead, maxLines: 1 }).style({ width: 354, height: 25, fontSize: 18, textColor: DIM }),
+    ]).style({ width: 508, height: 30 }),
+    Column({ align: 'center' }, [
+      Text({ str: chatHead, maxLines: 1 }).style({ width: 354, height: 29, padding: { left: 0, top: 4, right: 0, bottom: 0 }, fontSize: 18, textColor: DIM }),
       Text({ str: chatBody, maxLines: 4 }).style({ width: 354, height: 109, fontSize: 21, textColor: readTone }),
-    ]).style({ width: 354, height: CHAT.view })),
-    Space(2),
-    Row({}, [Space(132), Row({ align: 'center', justify: 'center' }, [
-      Key('dash', 3, 'Talk', 108, 18, 30),
-      Space(8),
-      Key('dash', 6, 'Close', 108, 18, 30),
-    ]).style(UNDER)]),
-  ]).theme({ textColor: GREEN }).style(SCREEN)
+    ]).style({ width: 376, height: 144 }),
+    Row({ align: 'center', justify: 'center' }, [
+      Key('dash', 3, 'Talk'),
+      Key('dash', 6, 'Close'),
+    ]).style(UNDER),
+  ]).style(SCREEN)
 }
 
 // The style picked on the phone. The dashboard is built anew each time it opens, so a change shows at once.
@@ -487,11 +436,9 @@ function Calendar(): UI {
 // A ringing call. Ignore is the main button: it only clears this screen, the phone keeps ringing.
 function Call(): UI {
   return Framed('Incoming call', () => BoxText(callWho, 32, 3), () => Row({ align: 'center', justify: 'center' }, [
-    Key('call', 0, 'Ignore', 108, 18, 30),
-    Space(8),
-    Key('call', 1, 'Answer', 108, 18, 30),
-    Space(8),
-    Key('call', 2, 'Decline', 108, 18, 30),
+    Key('call', 0, 'Ignore'),
+    Key('call', 1, 'Answer'),
+    Key('call', 2, 'Decline'),
   ]).style(UNDER))
 }
 
@@ -508,21 +455,17 @@ function Inbox(): UI {
 
 function QuickReply(): UI {
   return Framed(replyTitle, () => BoxText(replyText, 26, 4), () => Row({ align: 'center', justify: 'center' }, [
-    Key('reply', 0, 'Use this', 108, 18, 30),
-    Space(8),
-    Key('reply', 1, 'Next', 108, 18, 30),
-    Space(8),
-    Key('reply', 2, 'Back', 108, 18, 30),
+    Key('reply', 0, 'Use this'),
+    Key('reply', 1, 'Next'),
+    Key('reply', 2, 'Back'),
   ]).style(UNDER))
 }
 
 function Dictate(): UI {
-  return Framed(dictStatus, () => Words(), () => Row({ align: 'center', justify: 'center' }, [
-    Key('dictate', 0, useLabel, 108, 18, 30),
-    Space(8),
-    Key('dictate', 1, 'Retry', 108, 18, 30),
-    Space(8),
-    Key('dictate', 2, 'Cancel', 108, 18, 30),
+  return Framed(dictStatus, () => BoxReader(dictText, dictScroller), () => Row({ align: 'center', justify: 'center' }, [
+    Key('dictate', 0, useLabel),
+    Key('dictate', 1, 'Retry'),
+    Key('dictate', 2, 'Cancel'),
   ]).style(UNDER))
 }
 
@@ -560,51 +503,34 @@ function Helper(): UI {
 
 // Claude's answer. Done closes it; "Ask more" stays in the same conversation.
 function Answer(): UI {
-  return Column({}, [
-    Titled(ansTitle),
-    Space(2),
-    Row({}, [
-      Space(132),                                  // the character is here: see Helper
-      Stack({}, [
-        ChatBox(),
-      ]).style({ width: 376, height: 142 }),
-    ]),
-    Space(2),
-    Row({ align: 'center' }, [
-      Space(208),                                  // centered under the box
-      Key('answer', 0, 'Done', 108, 18, 30),
-      Space(8),
-      Key('answer', 1, 'Ask more', 108, 18, 30),
-    ]),
-  ]).theme({ textColor: GREEN }).style(SCREEN)
+  return Framed(ansTitle, () => ChatBox(), () => Row({ align: 'center', justify: 'center' }, [
+    Key('answer', 0, 'Done'),
+    Key('answer', 1, 'Ask more'),
+  ]).style(UNDER))
 }
 
 // The first button does it (Send, or Done): one press. Turn the crown to reach Cancel.
 function Confirm(): UI {
   return Framed(confirmTitle, () => BoxReader(confirmText, confirmScroller), () => Row({ align: 'center', justify: 'center' }, [
-    Key('confirm', 0, confirmYes, 108, 18, 30),
-    Space(8),
-    Key('confirm', 1, 'Cancel', 108, 18, 30),
+    Key('confirm', 0, confirmYes),
+    Key('confirm', 1, 'Cancel'),
   ]).style(UNDER))
 }
 
 // The last step of a request made through Claude: Confirm (or Send), Retry, Cancel.
 function Offer(): UI {
   return Framed(confirmTitle, () => BoxReader(confirmText, offerScroller), () => Row({ align: 'center', justify: 'center' }, [
-    Key('offer', 0, confirmYes, 108, 18, 30),
-    Space(8),
-    Key('offer', 1, offerAgain, 108, 18, 30),
-    Space(8),
-    Key('offer', 2, 'Cancel', 108, 18, 30),
+    Key('offer', 0, confirmYes),
+    Key('offer', 1, offerAgain),
+    Key('offer', 2, 'Cancel'),
   ]).style(UNDER))
 }
 
 export class GlassesScene extends UIScene {
   private lastPress = 0
 
-  // In highlight mode no button takes the glasses' own focus, so every crown event lands here:
+  // No button takes the glasses' own focus, so every crown event lands here:
   // a press runs the highlighted button, a turn moves the highlight.
-  // In built-in focus mode only a press with nothing focused lands here; it runs the main button.
   protected override onInputEvent(event: InputEvent): void {
     try { this.key(event) } catch (error) { oops('crown', error) }
   }
@@ -622,7 +548,6 @@ export class GlassesScene extends UIScene {
       press()
       return
     }
-    if (builtInFocus.get()) return
     if (realTurn(event.code, now)) moveHighlight(step)
   }
 
@@ -654,6 +579,7 @@ export class GlassesScene extends UIScene {
       enter()
     }).style({ width: FULL, height: FULL }),
       Image({ res: '@chat-frame.svg' }).style({ width: 376, height: 142, translateX: 148, translateY: 38, opacity: frameOn }),
+      Stack({}, [Mic()]).style({ width: 13, height: 20, translateX: 511, translateY: 12, opacity: markOn }),
       Helper(),
       // A short message along the bottom, for things done without a press.
       Stack({}, [

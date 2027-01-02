@@ -5,10 +5,10 @@
 // It never holds what anyone said or wrote, names, places or keys: only the app's own steps.
 import { appContext, state, storage } from 'rapp'
 
-export const VERSION = '0.19.0'
+export const VERSION = '0.20.0'
 const STEPS = 60
 const REPORTS = 5
-export const pace = { beatMs: 10000, saveMs: 300 }
+export const pace = { beatMs: 10000, saveMs: 1000 }
 
 interface Box { version: string; began: number; alive: number; now: string; steps: string[]; errorAt: number; error: string; goneAt: number }
 let box: Box | undefined
@@ -94,7 +94,9 @@ function show(): void {
 }
 
 export function copyable(): string {
-  return reports.length ? `DailyHUD crash log\n\n${reports.join('\n\n')}` : 'DailyHUD crash log: no stops recorded.'
+  // What is going on right now as well, so a problem can be reported while it lasts.
+  const now = box ? `Running now, ${clock(Date.now())}, for ${length(Date.now() - box.began)}. DailyHUD ${VERSION}. ${status()}${box.error ? `\nLast error at ${clock(box.errorAt)}: ${box.error}` : ''}\n${box.steps.join('\n')}\n\n` : ''
+  return `DailyHUD crash log\n\n${now}${reports.length ? reports.join('\n\n') : 'No stops recorded.'}`
 }
 
 export async function clearStops(): Promise<void> {

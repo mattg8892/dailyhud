@@ -2,7 +2,7 @@ import { Button, clipboard, Column, Dimension, Image, Row, Scroll, Slider, Space
 import { setKey } from './link'
 import { keysSeen } from './crown'
 import { helperStatus, motionLabel, nextMotion, setWho, whoLabels } from './helper'
-import { toneLabel, toggleTone, demoHelper, dashStyleLabels, setDashStyle, TEXT_MAX, TEXT_MIN, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
+import { toneLabel, toggleTone, demoHelper, dashStyleLabels, setDashStyle, TEXT_MIN, TEXT_SLIDES, textSlide, nudgeTextSize, setTextSize, textLabel, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, linkStatus, refresh, toggleTop, topLabels, weatherStatus, whenRested, type TopItem } from './model'
 import { updateWeather } from './weather'
 import { saveWake, teach, teachLine, toggleVoice, voiceHelp, voiceLabel, voiceStatus, wakeName, wakeText } from './voice'
 import { tripStatus } from './trip'
@@ -86,12 +86,6 @@ export class PhoneScene extends UIScene {
         Space(4),
         Text({ str: 'Each time DailyHUD stops, this shows how, the next time it starts. That includes when you close it yourself. It holds only the app\'s own steps, never your texts, questions, contacts or places, and stays on this phone. The last 5 are kept; the full record is at the bottom of this page.' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
-        Text({ str: 'On the glasses now' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
-        Space(6),
-        Text({ str: inboxTitle }).style({ width: FULL, fontSize: 16 }),
-        Space(4),
-        Text({ str: inboxText }).style({ width: FULL, fontSize: 18 }),
-        Space(20),
         Text({ str: 'Voice control' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
         Space(6),
         Button({ label: voiceLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 })
@@ -145,7 +139,7 @@ export class PhoneScene extends UIScene {
         Space(6),
         Text({ str: helperStatus }).style({ width: FULL, fontSize: 15 }),
         Space(4),
-        Text({ str: 'It sits beside the conversation: listening, thinking, talking. Picking one shows it on the glasses for a few seconds. Its animations go over to the glasses once, in the background, each time DailyHUD starts; until then you see a picture. If the glasses cannot play a smooth one, the light one is used.' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
+        Text({ str: 'It sits beside the conversation: listening, thinking, talking. Picking one shows it on the glasses for a few seconds. Its animations go over to the glasses once, in the background, each time DailyHUD starts; until then you see a picture.' }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'The orb' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
         Space(6),
@@ -160,7 +154,7 @@ export class PhoneScene extends UIScene {
           Button({ label: '◀' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
             .onClick(() => nudgeScroll(-1)),
           Slider({ bind: scrollSteps, min: 0, max: SCROLL_MAX, step: 1 }).style({ width: Dimension.percent(0.58), height: 48 })
-            .onEvent('valueChange', event => setScroll((event.data as { value: number }).value, false))
+            .onEvent('valueChange', event => { const v = (event.data as { value: number }).value; whenRested(() => setScroll(v, false)) })
             .onEvent('valueCommit', event => setScroll((event.data as { value: number }).value)),
           Button({ label: '▶' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
             .onClick(() => nudgeScroll(1)),
@@ -182,9 +176,9 @@ export class PhoneScene extends UIScene {
         Row({ align: 'center', justify: 'between' }, [
           Button({ label: '◀' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
             .onClick(() => nudgeTextSize(-1)),
-          Slider({ bind: textSteps, min: TEXT_MIN, max: TEXT_MAX, step: 1 }).style({ width: Dimension.percent(0.58), height: 48 })
-            .onEvent('valueChange', event => setTextSize((event.data as { value: number }).value, false))
-            .onEvent('valueCommit', event => setTextSize((event.data as { value: number }).value)),
+          Slider({ bind: textSlide, min: 0, max: TEXT_SLIDES, step: 1 }).style({ width: Dimension.percent(0.58), height: 48 })
+            .onEvent('valueChange', event => setTextSize((event.data as { value: number }).value + TEXT_MIN, false))
+            .onEvent('valueCommit', event => setTextSize((event.data as { value: number }).value + TEXT_MIN)),
           Button({ label: '▶' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
             .onClick(() => nudgeTextSize(1)),
         ]).style({ width: FULL }),
@@ -218,7 +212,7 @@ export class PhoneScene extends UIScene {
           Button({ label: '◀' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
             .onClick(() => nudgeGap(-1)),
           Slider({ bind: topGap, min: 0, max: GAP_MAX, step: 1 }).style({ width: Dimension.percent(0.58), height: 48 })
-            .onEvent('valueChange', event => setGap((event.data as { value: number }).value, false))
+            .onEvent('valueChange', event => { const v = (event.data as { value: number }).value; whenRested(() => setGap(v, false)) })
             .onEvent('valueCommit', event => setGap((event.data as { value: number }).value)),
           Button({ label: '▶' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
             .onClick(() => nudgeGap(1)),
@@ -238,16 +232,10 @@ export class PhoneScene extends UIScene {
         Action('Copy mic log', 'secondary', () => {
           void clipboard.write(micLog.get()).then(() => Toast.show('Mic log copied')).catch(() => Toast.show('Could not copy'))
         }),
-        Space(6),
-        Text({ str: micLog }).style({ width: FULL, fontSize: 12, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'Crown' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
         Space(6),
-        Text({ str: crownStatus }).style({ width: FULL, fontSize: 15 }),
-        Space(4),
         Text({ str: keysSeen }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
-        Space(8),
-        Action('Crown not moving the highlight? Switch mode', 'secondary', () => { void toggleCrownMode() }),
         Space(20),
         Text({ str: 'Crash log, in full' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
         Space(6),

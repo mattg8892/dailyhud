@@ -152,10 +152,7 @@ export const pvText = [state(''), state('')]
 /** The small preview: one bright line and one dim one. */
 export const pvLine1 = state('')
 export const pvLine2 = state('')
-// The orb beside the words while the mic is open or Claude is thinking. orbOn and textOn swap the
-// middle of the screen between "orb and a few words" and "the full text".
-export const orbOn = state(0)
-export const textOn = state(1)
+// The orb beside the words while the mic is open or Claude is thinking.
 export const orbScale = state(1)
 export const ring1 = state(1)
 export const ring2 = state(1)
@@ -200,10 +197,12 @@ export const confirmText = state('')
 
 export const GREEN = 0x44ff66
 export const BLACK = 0x000000
+/** The line under a button that is not the highlighted one. */
+export const LINE = 0x1f6a33
 
 function ringSet(n: number): State<number>[] {
   const out: State<number>[] = []
-  for (let i = 0; i < n; i++) out.push(state(BLACK))
+  for (let i = 0; i < n; i++) out.push(state(LINE))
   return out
 }
 
@@ -239,14 +238,10 @@ function buttons(screen: Route, which: number[]): void {
   offered[screen] = which
   room[screen]?.forEach((w, i) => put(w, which.includes(i) ? WIDTHS[screen] ?? 0 : 0))
   shows[screen]?.forEach((w, i) => put(w, which.includes(i) ? 1 : 0))
-  if (route() === screen && !which.includes(selected)) { selected = which[0]; mainButton = which[0]; paint() }
+  if (route() === screen && !which.includes(selected)) { selected = which[0]; paint() }
 }
 
-/** True when the glasses' built-in focus drives the buttons instead of this app's highlight. */
-export const builtInFocus = state(false)
-export const crownStatus = state('Highlight mode: this app moves the highlight.')
 let selected = 0
-let mainButton = 0     // the button a press runs when the glasses' own focus has nothing selected
 
 // Everything that changes on the lens goes over Bluetooth, so a turn of the crown sends as little as it can: one
 // underline goes out and another lights up. What belongs to the new spot (the preview on the dashboard) follows
@@ -258,14 +253,21 @@ let drawNext: ReturnType<typeof setTimeout> | undefined
 let previewNext: ReturnType<typeof setTimeout> | undefined
 /** The box beside the character is the same on most screens, so it stays on the lens instead of being sent each time. */
 export const frameOn = state(0)
+/** So is voice control's mark, at the right-hand end of the top row. */
+export const markOn = state(0)
+/** For the crash log: whether turns of the crown come in at all. */
+export const crown = { turns: 0, presses: 0, at: 0 }
+/** The older dashboards show nothing under what is not highlighted. */
+function unlit(): number { return route() === 'dash' && dashStyle !== CHAT_HOME ? BLACK : LINE }
 
 function paintRing(): void {
   if (drawNext) clearTimeout(drawNext)
   drawNext = undefined
   drawnAt = Date.now()
-  const ring = builtInFocus.get() ? undefined : rings[route()][selected]
-  if (ringUp && ringUp !== ring) put(ringUp, BLACK)
-  if (ring) put(ring, GREEN)
+  const ring = rings[route()][selected]
+  // Set without looking whether it was so already: should one drawing get lost, the next turn puts it right.
+  if (ringUp && ringUp !== ring) ringUp.set(unlit())
+  ring.set(GREEN)
   ringUp = ring
 }
 
@@ -273,7 +275,7 @@ function paintSpot(): void {
   if (previewNext) clearTimeout(previewNext)
   previewNext = undefined
   if (route() !== 'dash') return
-  if (dashStyle !== CHAT_HOME) tones.forEach((tone, i) => put(tone, builtInFocus.get() || i === selected ? GREEN : 0x2ea646))
+  if (dashStyle !== CHAT_HOME) tones.forEach((tone, i) => put(tone, i === selected ? GREEN : 0x2ea646))
   showPreview()
 }
 
@@ -301,14 +303,19 @@ export function enter(first?: number): void {
   screenAt = Date.now()
   const here = route()
   put(frameOn, here === 'home' || here === 'card' || here === 'alert' || (here === 'dash' && dashStyle !== CHAT_HOME) ? 0 : 1)
+  put(markOn, here === 'home' || (here === 'dash' && dashStyle !== CHAT_HOME) ? 0 : 1)
   selected = start
-  mainButton = start
+  if (ringUp && !rings[here].includes(ringUp)) put(ringUp, LINE)
+  const off = unlit()
+  rings[here].forEach((ring, i) => { if (i !== start) put(ring, off) })
   paint()
   awake()
 }
 
 export function moveHighlight(step: 1 | -1): void {
   holdOff()
+  crown.turns++
+  crown.at = Date.now()
   // On the way somewhere, a turn of the crown on the clock screen offers to end the directions.
   if (route() === 'home' && tripName()) { askEndTrip(); return }
   if (onCard()) holdCard()
@@ -356,9 +363,10 @@ export function press(): void {
   const was = route()
   if (was === 'home' && Date.now() - closedAt < again.ms) return
   holdOff()
+  crown.presses++
   pressed()
   awake()
-  run(was, builtInFocus.get() ? mainButton : selected)
+  run(was, selected)
   if (was === 'dash' && route() === 'home') closedAt = Date.now()
 }
 
@@ -955,7 +963,6 @@ export function orbTick(): void {
   const hearing = (listening || earUp) && here === 'dictate'
   const working = (transcribing && here === 'dictate') || (thinking && !arriving && here === 'answer')
   showMood(moodFor(here, hearing, working))
-  if (here === 'dictate' && (hearing || working)) { put(orbOn, 1); put(textOn, 0) } else { put(orbOn, 0); put(textOn, 1) }
   const live = isOrb() && (hearing || working)
   if (!live) { orbUp = false; return }
   if (!orbUp) { orbUp = true; orbLevel = 0; lag1 = 0; lag2 = 0; orbPhase = 0 }
@@ -1579,25 +1586,6 @@ function watchAlerts(): void {
   if (next) showCard({ key: next.id, who: next.app, text: next.text, alert: next.id })
 }
 
-export async function loadCrownMode(): Promise<void> {
-  const saved = await storage.get('builtInFocus')
-  applyCrownMode(saved === true)
-}
-
-export async function toggleCrownMode(): Promise<void> {
-  const next = !builtInFocus.get()
-  applyCrownMode(next)
-  await storage.set('builtInFocus', next)
-}
-
-function applyCrownMode(on: boolean): void {
-  builtInFocus.set(on)
-  crownStatus.set(on
-    ? 'Built-in focus mode: turn the crown once to show the highlight.'
-    : 'Highlight mode: this app moves the highlight.')
-  paint()
-}
-
 function back(): void {
   stopFollow()
   nav.pop()
@@ -1703,20 +1691,36 @@ export function toggleTone(): void {
   void storage.set('textSoft', soft).catch(() => undefined)
 }
 
-/** Sets the size. `save` is false while the slider is still being dragged. */
+/** The slider's own positions, which start at 0. */
+export const textSlide = state(TEXT_START - TEXT_MIN)
+export const TEXT_SLIDES = TEXT_MAX - TEXT_MIN
+const SETTLE_MS = 400             // a slider that is still being dragged changes nothing on the lens
+let sizing: ReturnType<typeof setTimeout> | undefined
+
+/** Sets the size. `save` is false while the slider is still being dragged: then only the number moves along. */
 export function setTextSize(value: number, save = true): void {
   const n = Number(value)
   put(textSteps, Math.max(TEXT_MIN, Math.min(TEXT_MAX, Math.round(Number.isFinite(n) ? n : TEXT_START))))
+  put(textSlide, textSteps.get() - TEXT_MIN)
+  put(textLabel, `Text size: ${24 + 2 * textSteps.get()}${textSteps.get() === TEXT_START ? ' (standard)' : ''}`)
+  if (sizing) clearTimeout(sizing)
+  sizing = undefined
+  if (save) applyTextSize()
+  else sizing = setTimeout(applyTextSize, SETTLE_MS)
+}
+
+function applyTextSize(): void {
+  sizing = undefined
+  const was = cardFont.get()
   put(cardFont, 24 + 2 * textSteps.get())
   put(inboxFont, Math.max(18, cardFont.get() - 4))
   put(chatFont, Math.min(22, cardFont.get()))          // answers are never larger than texts
   put(chatSmall, Math.min(20, cardFont.get()))
   CHAT_FIT = chatFit()
   put(cardLines, cardFit().lines)
-  put(textLabel, `Text size: ${cardFont.get()}${textSteps.get() === TEXT_START ? ' (standard)' : ''}`)
-  if (route() === 'inbox' || (save && route() === 'answer')) relayout()
+  if (was !== cardFont.get() && (route() === 'inbox' || route() === 'answer')) relayout()
   else pagedFor = ''
-  if (save) void storage.set('textSteps', textSteps.get()).catch(() => undefined)
+  void storage.set('textSteps', textSteps.get()).catch(() => undefined)
 }
 
 export function nudgeTextSize(step: 1 | -1): void {
@@ -1768,6 +1772,13 @@ export function setScroll(value: number, save = true): void {
   paintScroll()
   relayout()
   if (save) void storage.set('scrollSteps', scrollSteps.get()).catch(() => undefined)
+}
+
+let sliding: ReturnType<typeof setTimeout> | undefined
+/** While a slider is dragged, only its own number moves. The lens follows once it rests. */
+export function whenRested(change: () => void): void {
+  if (sliding) clearTimeout(sliding)
+  sliding = setTimeout(() => { sliding = undefined; change() }, SETTLE_MS)
 }
 
 export function nudgeScroll(step: 1 | -1): void {
@@ -3169,7 +3180,7 @@ function pause(ms: number): Promise<void> {
 
 /** For the crash log: where things stand, in the app's own words. */
 export function standing(): string {
-  return `screen ${route()}, ${listening ? 'dictating, ' : ''}${thinking ? 'waiting for Claude, ' : ''}${aloud && !aloudEnd ? 'reading aloud, ' : ''}directions ${tripName() ? 'on' : 'off'}, phone app ${misses >= 3 ? 'not answering' : 'linked'}`
+  return `screen ${route()}, ${listening ? 'dictating, ' : ''}${thinking ? 'waiting for Claude, ' : ''}${aloud && !aloudEnd ? 'reading aloud, ' : ''}directions ${tripName() ? 'on' : 'off'}, phone app ${misses >= 3 ? 'not answering' : 'linked'}, crown ${crown.turns} turns and ${crown.presses} presses${crown.at ? `, last turn ${Math.round((Date.now() - crown.at) / 1000)} s ago` : ''}`
 }
 
 async function submitAsk(question: string): Promise<void> {

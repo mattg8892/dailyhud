@@ -105,6 +105,9 @@ const tests: Array<[string, () => Promise<void>]> = [
     console.log(`        a turn of the crown: ${first} changes at once, ${all} in all; 22 quick turns: ${spin}`)
     // One turn reported twice, until it is clear that this does not happen here; then close together means quick.
     let t = 1000; const turn = (gap: number) => crown.realTurn(39, t += gap); assert.ok(turn(500)); assert.ok(!turn(5)); assert.ok(turn(500)); assert.ok(!turn(5)); for (let i = 0; i < 6; i++) assert.ok(turn(300)); assert.ok(turn(5)); assert.ok(turn(5)); assert.ok(turn(5)); for (let i = 0; i < 20; i++) { turn(400); turn(4) } assert.ok(turn(400)); assert.ok(!turn(4))
+    // The text size is dragged while the crown is in use: nothing goes out until it rests, and the crown goes on.
+    await wait(500); n = sent.n; const font = m.cardFont.get(); for (let v = 4; v >= -3; v--) m.setTextSize(v, false); const drag = sent.n - n; assert.equal(m.cardFont.get(), font, 'not while dragging'); assert.ok(drag <= 24, `${drag}`); await wait(500); assert.equal(m.cardFont.get(), 18); assert.equal(m.textSlide.get(), 0); assert.equal(store.get('textSteps'), -3)
+    m.press(); await wait(100); const from = lit(); m.moveHighlight(1); await wait(100); assert.notEqual(lit(), from, 'the crown still moves'); m.setTextSize(4); assert.equal(m.cardFont.get(), 32); assert.match(box.copyable(), /Running now.*crown \d+ turns and \d+ presses/); m.collapse()
     m.turning.drawMs = 0; m.turning.previewMs = 0; m.setDashStyle(0); m.collapse()
   }],
   ['an urgent task stays up when a text takes the first line', async () => {
@@ -143,7 +146,7 @@ const tests: Array<[string, () => Promise<void>]> = [
   }],
   ['turn the crown to Ignore, then press: off the glasses, not replied to', async () => {
     phone.log.length = 0; phone.messages = [{ key: 'k9', who: 'Ann', app: 'Messages', text: 'Call me', when: 20, gone: false }]; await m.refresh(); assert.equal(at(), 'card')
-    assert.equal(m.rings.card[0].get(), m.GREEN); m.moveHighlight(1); assert.equal(m.rings.card[1].get(), m.GREEN); assert.equal(m.rings.card[0].get(), m.BLACK)
+    assert.equal(m.rings.card[0].get(), m.GREEN); m.moveHighlight(1); assert.equal(m.rings.card[1].get(), m.GREEN); assert.equal(m.rings.card[0].get(), m.LINE)
     m.press(); assert.equal(at(), 'home'); await until('ignored', () => /^Ignored/.test(last())); assert.deepEqual(phone.log.map(q => q.op), ['ignore']); await m.refresh(); assert.equal(at(), 'home'); assert.equal(m.bellCount.get(), '')
   }],
   ['turning the crown keeps the card up while you decide', async () => {
@@ -383,7 +386,7 @@ const tests: Array<[string, () => Promise<void>]> = [
   }],
   ['voice: quick. The screen is up while the words are still being said', async () => {
     const quiet = async () => { m.collapse(); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0 && voice.micDot.get() < 1); await wait(700) }
-    await quiet(); phone.heard = 'Hey Claude what is the capital of France'; phone.ask = { state: 'done', answer: 'Paris.' }; let t = Date.now(); mic.talk(2500); await until('listening screen', () => at() === 'dictate', 1500); const up = Date.now() - t; assert.ok(up < 1000, `up after ${up} ms`); assert.equal(m.orbOn.get(), 1); await until('the words', () => m.dictText.get() === 'what is the capital of France', 600)
+    await quiet(); phone.heard = 'Hey Claude what is the capital of France'; phone.ask = { state: 'done', answer: 'Paris.' }; let t = Date.now(); mic.talk(2500); await until('listening screen', () => at() === 'dictate', 1500); const up = Date.now() - t; assert.ok(up < 1000, `up after ${up} ms`); await until('the words', () => m.dictText.get() === 'what is the capital of France', 600)
     await until('answer', () => said('Paris.'), 6000); const answered = Date.now() - t - 2500; await quiet()
     phone.heard = 'Hey Claude tomorrow'; t = Date.now(); mic.talk(700); await until('calendar', () => at() === 'calendar', 3000); const card = Date.now() - t - 700
     await until('quiet', () => voice.micDot.get() < 1); await wait(300); phone.heard = 'go back'; t = Date.now(); mic.talk(600); await until('back', () => at() === 'dash', 2500); const back = Date.now() - t - 600
@@ -487,7 +490,7 @@ const tests: Array<[string, () => Promise<void>]> = [
   }],
   ['fast: an answer shows up while it is still being written', async () => {
     m.collapse(); phone.partial = ['The tides come from', 'The tides come from the moon pulling on']; phone.ask = { state: 'done', answer: 'The tides come from the moon pulling on the sea.' }; const w = phone.warms; await voice.setVoice(true); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); await wait(400); phone.heard = 'Hey Claude how do tides work'; const seen: string[] = []; mic.talk(900)
-    await until('done', () => { const t = m.ansText.get(); if (at() === 'answer' && seen[seen.length - 1] !== t) seen.push(t); return said('The tides come from the moon pulling on the sea.') }, 9000); assert.ok(seen.includes('The tides come'), seen.join('|')); assert.ok(!seen.includes('The tides come from the moon pulling on'), 'the last word may still be half a word'); assert.ok(seen.slice(1).every((x, i) => i === 0 || x.startsWith(seen[i])), seen.join('|')); assert.ok(phone.warms > w, 'the connection was readied meanwhile'); assert.equal(m.textOn.get(), 1)
+    await until('done', () => { const t = m.ansText.get(); if (at() === 'answer' && seen[seen.length - 1] !== t) seen.push(t); return said('The tides come from the moon pulling on the sea.') }, 9000); assert.ok(seen.includes('The tides come'), seen.join('|')); assert.ok(!seen.includes('The tides come from the moon pulling on'), 'the last word may still be half a word'); assert.ok(seen.slice(1).every((x, i) => i === 0 || x.startsWith(seen[i])), seen.join('|')); assert.ok(phone.warms > w, 'the connection was readied meanwhile')
     // Stopped halfway: gone, and what comes later does not bring it back.
     m.collapse(); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); await wait(600); phone.partial = Array.from({ length: 30 }, (_, i) => 'A long story ' + 'on '.repeat(i + 1)); mic.talk(900); await until('first words', () => /^A long/.test(m.ansText.get())); await wait(750); go(0); assert.equal(at(), 'home'); await wait(1200); assert.equal(at(), 'home'); phone.partial = []
   }],
@@ -519,7 +522,7 @@ const tests: Array<[string, () => Promise<void>]> = [
   }],
   ['crash log: says how the last run ended, and holds nothing private', async () => {
     assert.equal(box.VERSION, JSON.parse(fs.readFileSync('manifest.json', 'utf8')).version.split('+')[0])
-    const now = () => JSON.parse(String(store.get('box'))) as any; await wait(400); const all = JSON.stringify(now()); assert.ok(now().steps.length > 20 && now().steps.length <= 60); assert.match(all, /screen: home/); assert.match(all, /mic on: voice control|mic on: dictation/); assert.match(now().now, /^screen home, directions off, phone app linked, voice control off, its mic closed$/)
+    const now = () => JSON.parse(String(store.get('box'))) as any; await wait(400); const all = JSON.stringify(now()); assert.ok(now().steps.length > 20 && now().steps.length <= 60); assert.match(all, /screen: home/); assert.match(all, /mic on: voice control|mic on: dictation/); assert.match(now().now, /^screen home, directions off, phone app linked, crown \d+ turns and \d+ presses, last turn \d+ s ago, voice control off, its mic closed$/)
     for (const word of ['Ann', 'Sam', 'Menards', 'Oak', 'dentist', 'weather', 'Springfield', 'Jarvis', KEY]) assert.ok(!all.toLowerCase().includes(word.toLowerCase()), word)
     const again = () => box.startBox(() => `${m.standing()}, ${voice.micState()}`)
     // Cut off in the middle of things.

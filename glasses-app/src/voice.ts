@@ -302,7 +302,8 @@ let blocked = ''                            // why it cannot work on this phone,
 let chain: Promise<void> = Promise.resolve()
 export const pace = { checkMs: 300, retryMs: 3000, giveUpMs: 5000, waitMs: 7000 }
 
-function dim(): void { micDot.set(on && close ? 0.45 : 0) }
+function dot(v: number): void { if (micDot.get() !== v) micDot.set(v) }
+function dim(): void { dot(on && close ? 0.45 : 0) }
 
 function obey(act: Act): void {
   spoken.start()
@@ -580,7 +581,7 @@ async function open(): Promise<void> {
   opening = true
   try {
     const shutter = await openEar({
-      began: s => { micDot.set(1); spoken.stay(); begin(s) },
+      began: s => { dot(1); spoken.stay(); begin(s) },
       pauseMs: () => pauseFor(cur),
       going: () => undefined,
       ended: () => { dim(); if (cur) finish(cur) },

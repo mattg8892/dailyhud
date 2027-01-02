@@ -1,7 +1,7 @@
 import { appContext } from 'rapp'
 import { waitChange } from './link'
 import { GlassesScene } from './GlassesScene'
-import { loadCrownMode, loadDashStyle, loadMic, loadOrb, startOrb, standing, loadBell, loadScroll, loadTextSize, loadTop, nav, refresh, refreshAfterChange, setTemperature, tick, weatherStatus } from './model'
+import { loadDashStyle, loadMic, loadOrb, startOrb, standing, loadBell, loadScroll, loadTextSize, loadTop, nav, refresh, refreshAfterChange, setTemperature, tick, weatherStatus } from './model'
 import { watchWeather } from './weather'
 import { loadVoice, micState } from './voice'
 import { loadHelper, startHelper } from './helper'
@@ -15,7 +15,6 @@ export async function main(argv: string[]): Promise<void> {
 }
 
 async function begin(): Promise<void> {
-  try { await loadCrownMode() } catch { /* first run: stay in highlight mode */ }
   try { await loadTop() } catch { /* first run: everything on */ }
   try { await loadScroll() } catch { /* first run: 3 seconds per line */ }
   try { await loadTextSize() } catch { /* first run: standard size */ }
@@ -25,8 +24,8 @@ async function begin(): Promise<void> {
   startOrb()
   try { await loadDashStyle() } catch { /* first run: the side list */ }
   try { await loadBell() } catch { /* first run: bell on */ }
-  // Each screen starts on its own, so a missing display does not block the other.
-  for (const [Scene, on] of [[PhoneScene, 'phone'], [GlassesScene, 'glasses']] as const) {
+  // The glasses come first. Each screen starts on its own, so a missing display does not block the other.
+  for (const [Scene, on] of [[GlassesScene, 'glasses'], [PhoneScene, 'phone']] as const) {
     try {
       await appContext.runScene(Scene, { on })
     } catch (error) {

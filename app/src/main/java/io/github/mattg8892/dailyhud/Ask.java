@@ -101,6 +101,12 @@ final class Ask {
             boolean ok = false;
             JSONObject drafted = null;
             try {
+                // "Turn off the kitchen" needs no Claude: the phone tells the bridge itself.
+                Lights.Result lit = Lights.hear(app, q, fresh);
+                if (lit != null) {
+                    finish(my, q, lit.ok, lit.text, null, true);
+                    return;
+                }
                 // What Claude gets to work with: names of quick contacts (never numbers) and the
                 // texts that are waiting, so "what did Sam say" and "tell him yes" can work.
                 JSONArray names = new JSONArray();
@@ -125,10 +131,22 @@ final class Ask {
                         .put("now", ZonedDateTime.now().format(
                                 DateTimeFormatter.ofPattern("EEEE MMM d yyyy, h:mm a zzz", Locale.US)));
                 body.put("place", place).put("fast", fast(app));
+                String lights = Lights.describe(app, q);
+                if (lights != null) body.put("lights", lights);
                 if (TomTomKey.isSet(app)) body.put("trip", Trip.to());
                 JSONObject out = Claude.ask(new Anthropic(ClaudeKey.get(app), 45000), body, Tasks.open(), words -> more(my, words));
                 ok = out.optBoolean("ok");
                 text = ok ? out.optString("answer", "") : out.optString("error", "No answer");
+                // A newer question came in between: then nothing is switched any more.
+                JSONArray switches = ok && current(my) ? out.optJSONArray("lights") : null;
+                if (switches != null) {
+                    Lights.Result done = Lights.run(app, switches);
+                    if (out.optJSONObject("action") == null) {
+                        finish(my, q, done.ok, done.text, null, true);
+                        timed(my, done.ok, fast(app));
+                        return;
+                    }
+                }
                 JSONObject act = ok ? out.optJSONObject("action") : null;
                 if (act != null && "event".equals(act.optString("kind"))) CalendarAdd.note(app, act.optString("say").replace('\n', ' ') + ": shown on the glasses, waiting for a yes.");
                 if (act != null) {
@@ -188,7 +206,7 @@ final class Ask {
                 drafted = null;
                 text = "Could not reach Claude. Check the phone's connection.";
             }
-            finish(my, q, ok, text, drafted);
+            finish(my, q, ok, text, drafted, false);
             timed(my, ok, fast(app));
         }, "dailyhud-ask");
         t.setDaemon(true);
@@ -202,7 +220,9 @@ final class Ask {
         speed = String.format(Locale.US, "Last answer: %sdone in %.1f s (%s).", firstAt == 0 ? "" : String.format(Locale.US, "first words in %.1f s, ", (firstAt - beganAt) / 1000.0), done / 1000.0, fast ? "Fast" : "Smart");
     }
 
-    private static synchronized void finish(int my, String q, boolean ok, String text, JSONObject drafted) {
+    private static synchronized boolean current(int my) { return my == run; }
+
+    private static synchronized void finish(int my, String q, boolean ok, String text, JSONObject drafted, boolean acted) {
         if (my != run) return;                         // a newer question took over
         if (ok && drafted == null && text.toLowerCase(Locale.US).contains(Claude.NOT_ME)) { state = "done"; answer = "[" + Claude.NOT_ME + "]"; draft = null; Ask.class.notifyAll(); return; }
         state = ok ? "done" : "error";
@@ -212,7 +232,7 @@ final class Ask {
         Ask.class.notifyAll();
         if (ok) {
             // What was only offered is noted as such, so Claude does not take it for something it can just say.
-            turns.add(new String[] {q, drafted == null ? text : "[Shown to them to confirm, using a tool: " + text + "]"});
+            turns.add(new String[] {q, acted && !text.endsWith(".") ? text : acted ? "[Lights, done by the app: " + text + "]" : drafted == null ? text : "[Shown to them to confirm, using a tool: " + text + "]"});
             while (turns.size() > KEEP_TURNS) turns.remove(0);
         }
     }

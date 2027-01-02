@@ -21,6 +21,7 @@ iPhone is not supported: it does not let an app see or answer other apps' notifi
 - Turn-by-turn directions, started by voice, by typing a place, or by dropping a pin on a map in the phone app, using **your own free TomTom API key**. Or the next turn from Google Maps.
 - Pops up notifications from other apps you pick (none until you pick them).
 - Answers questions with Claude, using **your own Anthropic API key**. Claude can suggest a text, a call, a task or a calendar event; nothing happens until you press.
+- Controls Philips Hue lights by voice, through your own Hue Bridge on your home network. These change right away, without a press.
 
 ## Privacy
 
@@ -32,11 +33,12 @@ What leaves the phone:
 
 | To | When | What |
 |---|---|---|
-| Anthropic | You ask Claude something | Your question and recent back-and-forth, open tasks, calendar through tomorrow, quick contact names, waiting texts |
+| Anthropic | You ask Claude something | Your question and recent back-and-forth, open tasks, calendar through tomorrow, quick contact names, waiting texts, and, with a Hue Bridge connected, the names of your rooms, lights and scenes and what is on |
 | Anthropic | A question depends on where you are and you did not name a place | Your rough location (within about 7 miles) |
 | Anthropic | You dictate, with a key saved | The words, and quick contact names for spelling |
 | Open-Meteo | Every 15 minutes while the glasses app runs, if you allow location | Your location rounded to about 7 miles, for the temperature |
 | TomTom | You search, drop a pin, ask for directions, or leave the route | The place you asked for, where you are, your direction of travel, where you are going |
+| Your Hue Bridge | You ask for a light, or start a question | The command, or a request for how the lights are. It stays on your home network |
 | OpenFreeMap | The Go map is open | Which squares of map to load, for the area you are looking at |
 | GitHub | About once a day, when you open the phone app | A request for the latest version number |
 
@@ -55,4 +57,4 @@ Map: [OpenFreeMap](https://openfreemap.org) © [OpenMapTiles](https://www.openma
 
 Directions are an aid only. Follow the road, the signs and your car first.
 
-DailyHUD is an independent project, not made or endorsed by RayNeo, Anthropic or TomTom.
+DailyHUD is an independent project, not made or endorsed by RayNeo, Anthropic, TomTom or Philips Hue.

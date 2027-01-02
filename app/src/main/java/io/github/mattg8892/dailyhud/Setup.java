@@ -175,12 +175,23 @@ final class Setup {
             if (!Speak.last().isEmpty()) note(c, "Last time:\n" + Speak.last());
         }
 
+        boolean lit = Lights.isSet(a);
+        c = card("12. Hue lights", lit, lit ? "Connected. Say \"turn off the kitchen\" or \"set the bedroom to 30 percent\"." : "Control your Philips Hue lights by voice. Needs a square Hue Bridge on your home network.");
+        if (lit) {
+            note(c, "Rooms: " + Lights.summary(a));
+            add(c, "Try a room", true, this::tryRoom);
+            add(c, "Refresh", false, () -> away(() -> { Lights.read(a); return "Rooms and scenes are up to date"; }));
+            add(c, "Disconnect", false, () -> Ui.sure(a, "Disconnect your Hue Bridge?", "DailyHUD stops controlling your lights until you connect it again. To also remove DailyHUD from the bridge, use the Hue app.", "Disconnect", () -> { Lights.forget(a); redraw.run(); }));
+        } else add(c, "Connect", true, this::findBridge);
+        note(c, "Lights change right away, without a press to confirm. It works while this phone is on your home Wi-Fi: commands go straight to the bridge. Simple ones never leave your home. "
+                + "With Claude, the names of your rooms, lights and scenes, and what is on, go to Anthropic with each question.");
+
         LinearLayout about = Ui.card(a);
         about.addView(Ui.heading(a, "About"));
         note(about, "DailyHUD " + Updates.installed(a) + (updateLine.isEmpty() ? "" : "\n" + updateLine));
         add(about, "Check for a new version", false, () -> Updates.check(a, true, line -> { updateLine = line; redraw.run(); }));
         note(about, "Your tasks and key stay on this phone. The developer has no server and gets nothing. "
-                + "DailyHUD talks to Anthropic when you use Claude or dictate with a key saved, to TomTom while its own directions are in use, to OpenFreeMap while the Go map is open, and to GitHub once a day to see if there is a new version. "
+                + "DailyHUD talks to Anthropic when you use Claude or dictate with a key saved, to TomTom while its own directions are in use, to OpenFreeMap while the Go map is open, to your own Hue Bridge for your lights, and to GitHub once a day to see if there is a new version. "
                 + "The glasses app gets the temperature from Open-Meteo, using your rough location. Your phone's speech recognizer may use its maker's service.");
         note(about, "Map: OpenFreeMap © OpenMapTiles. Data from OpenStreetMap. Directions: © TomTom.");
         note(about, "Deleting this app deletes its tasks.");
@@ -220,6 +231,87 @@ final class Setup {
                     try { status = new Anthropic(key, 10000).check(); } catch (Exception e) { status = -1; }
                     return status == 401 || status == 403 ? "Anthropic did not accept that key. Copy it again, or make a new one." : status >= 200 && status < 300 ? null : UNCHECKED;
                 }, key -> ClaudeKey.save(a, key));
+    }
+
+    private interface Job { String run() throws Exception; }
+    /** Something that waits for the bridge, off the screen's own thread. Says how it went. */
+    private void away(Job job) {
+        say("One moment…");
+        Thread t = new Thread(() -> {
+            String line;
+            try { line = job.run(); } catch (Exception e) { line = "Could not reach your Hue Bridge. Is the phone on your home Wi-Fi?"; }
+            final String said = line;
+            new Handler(Looper.getMainLooper()).post(() -> { if (!a.isFinishing() && !a.isDestroyed()) { say(said); redraw.run(); } });
+        }, "dailyhud-hue");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void tryRoom() {
+        java.util.List<Hue.Place> rooms = Lights.rooms(a);
+        CharSequence[] names = new CharSequence[rooms.size()];
+        for (int i = 0; i < names.length; i++) names[i] = rooms.get(i).name;
+        if (names.length == 0) { say("No rooms yet. Press Refresh."); return; }
+        new AlertDialog.Builder(a).setTitle("Turn on or off").setItems(names, (d, i) -> away(() -> Lights.flip(a, rooms.get(i).name).text)).setNegativeButton("Cancel", null).show();
+    }
+
+    private void findBridge() {
+        say("Looking for your bridge…");
+        Thread t = new Thread(() -> {
+            java.util.List<Lights.Found> found = Lights.nearby(a, 6000);
+            new Handler(Looper.getMainLooper()).post(() -> {
+                if (a.isFinishing() || a.isDestroyed()) return;
+                if (found.size() == 1) { pairBridge(found.get(0).ip); return; }
+                if (found.isEmpty()) { typeBridge(); return; }
+                CharSequence[] names = new CharSequence[found.size()];
+                for (int i = 0; i < names.length; i++) names[i] = found.get(i).ip + "  " + found.get(i).id;
+                new AlertDialog.Builder(a).setTitle("Which bridge?").setItems(names, (d, i) -> pairBridge(found.get(i).ip)).setNegativeButton("Cancel", null).show();
+            });
+        }, "dailyhud-hue");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void typeBridge() {
+        EditText field = Ui.field(a, "192.168.1.20");
+        field.setInputType(InputType.TYPE_CLASS_PHONE);
+        LinearLayout box = Ui.column(a);
+        int p = Ui.dp(a, 20);
+        box.setPadding(p, p / 2, p, 0);
+        box.addView(Ui.text(a, "No bridge was found on this Wi-Fi. Check that the phone is on the same network, or type the bridge's IP address. It is in the Hue app's settings, in the details of your bridge.", 15, Ui.SOFT), Ui.wide());
+        box.addView(field, Ui.wide(a, 10));
+        new AlertDialog.Builder(a).setTitle("Find your bridge").setView(box).setNegativeButton("Cancel", null)
+                .setNeutralButton("Look again", (d, w) -> findBridge())
+                .setPositiveButton("Connect", (d, w) -> {
+                    String ip = field.getText().toString().trim();
+                    if (HueWire.homely(ip)) pairBridge(ip); else say("That is not an address on a home network.");
+                }).show();
+    }
+
+    private void pairBridge(String ip) {
+        TextView line = Ui.text(a, "Press the round button on top of the bridge. You have a minute and a half.", 17, Ui.SOFT);
+        int p = Ui.dp(a, 20);
+        line.setPadding(p, p / 2, p, 0);
+        AlertDialog d = new AlertDialog.Builder(a).setTitle("Press the button").setView(line).setNegativeButton("Cancel", null).create();
+        final boolean[] going = {true};
+        d.setOnDismissListener(x -> going[0] = false);
+        d.show();
+        Handler main = new Handler(Looper.getMainLooper());
+        Thread t = new Thread(() -> {
+            final String problem = Lights.pair(a, ip, new Lights.Progress() {
+                @Override public boolean going() { return going[0]; }
+                @Override public void say(String s) { main.post(() -> line.setText(s)); }
+            });
+            main.post(() -> {
+                if (a.isFinishing() || a.isDestroyed()) return;
+                redraw.run();
+                if (!d.isShowing()) return;
+                if (problem == null) { d.dismiss(); say("Connected to your lights"); }
+                else { line.setText(problem); line.setTextColor(Ui.AMBER); }
+            });
+        }, "dailyhud-hue");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void enterTomTom() {

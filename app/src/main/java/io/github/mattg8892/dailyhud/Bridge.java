@@ -341,6 +341,7 @@ final class Bridge {
                 return Ask.wait(in.optInt("n", 0));
             case "warm":
                 Anthropic.warm(ClaudeKey.get(app));
+                Lights.warm(app);
                 return out.put("ok", true);
             case "tidy": {
                 // Words already on the glasses, made neat: capitals, numbers, obvious mis-hearings.

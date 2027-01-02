@@ -4,7 +4,7 @@ import {
   confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
-import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pvLine1, pvLine2, pvText, pvWho, strips, tones } from './model'
+import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pvLine1, pvLine2, pvText, pvWho, strips, tones, helperLook, helperPic, helperTitle } from './model'
 import { noteKey } from './crown'
 import { hint, hintOn, pressed } from './model'
 import { micDot } from './voice'
@@ -208,7 +208,7 @@ function AlertCard(): UI {
 
 // ---- The dashboard, in five styles -----------------------------------------------------------
 
-const NAMES = ['Texts', 'Today', 'Tomorrow', 'Claude', 'People', 'Tasks', 'Close']
+const NAMES = ['Texts', 'Today', 'Tomorrow', 'Claude', 'People', 'Tasks', 'Close', 'Test']
 
 function Line(width: number, height: number): UI {
   return Stack({}, []).style({ width, height, background: DIM })
@@ -250,7 +250,7 @@ function SideDash(): UI {
       CloseMark(),
     ]),
     Row({}, [
-      Column({}, [Item(3, 168, 20, 29), Item(0, 168, 20, 29), Item(1, 168, 20, 29), Item(2, 168, 20, 29), Item(4, 168, 20, 29), Item(5, 168, 20, 29)]).style({ width: 168, height: 174 }),
+      Column({}, [Item(3, 168, 18, 25), Item(0, 168, 18, 25), Item(1, 168, 18, 25), Item(2, 168, 18, 25), Item(4, 168, 18, 25), Item(5, 168, 18, 25), Item(7, 168, 18, 25)]).style({ width: 168, height: 175 }),
       Space(12),
       Line(1, 170),
       Space(14),
@@ -283,9 +283,9 @@ function ClockDash(): UI {
         Text({ str: dashDate, maxLines: 2 }).style({ width: 176, height: 48, fontSize: 18, textColor: DIM }),
       ]).style({ width: 176, height: 122 }),
       Space(4),
-      Column({}, [Space(6), Item(3, 134, 20, 36), Item(0, 134, 20, 36), Item(1, 134, 20, 36)]).style({ width: 134, height: 122 }),
+      Column({}, [Space(4), Item(3, 134, 20, 29), Item(0, 134, 20, 29), Item(1, 134, 20, 29)]).style({ width: 134, height: 122 }),
       Space(8),
-      Column({}, [Space(6), Item(2, 156, 20, 36), Item(4, 156, 20, 36), Item(5, 156, 20, 36)]).style({ width: 156, height: 122 }),
+      Column({}, [Space(4), Item(2, 156, 20, 29), Item(4, 156, 20, 29), Item(5, 156, 20, 29), Item(7, 156, 20, 29)]).style({ width: 156, height: 122 }),
       Space(2),
       CloseMark(),
     ]),
@@ -317,7 +317,8 @@ function FrameDash(): UI {
         Mic(),
         Space(8),
         Text({ str: dashTitle, maxLines: 1 }).style({ height: 28, fontSize: 18, textColor: GREEN }),
-        Space(21),
+        Space(16),
+        StripItem(7, 46),
       ]),
       Space(14),
       Row({ align: 'start' }, [
@@ -349,15 +350,14 @@ function OrbDash(): UI {
       ]).style({ width: 128, height: 168, focusable: builtInFocus }).onClick(() => tap('dash', 3)),
       Space(14),
       Column({}, [
-        Space(4),
         Row({}, [
-          Column({}, [Item(0, 168, 20, 32), Item(1, 168, 20, 32), Item(2, 168, 20, 32)]).style({ width: 168, height: 96 }),
+          Column({}, [Item(0, 168, 18, 26), Item(1, 168, 18, 26), Item(2, 168, 18, 26)]).style({ width: 168, height: 104 }),
           Space(24),
-          Column({}, [Item(4, 168, 20, 32), Item(5, 168, 20, 32), Item(6, 168, 20, 32)]).style({ width: 168, height: 96 }),
+          Column({}, [Item(4, 168, 18, 26), Item(5, 168, 18, 26), Item(7, 168, 18, 26), Item(6, 168, 18, 26)]).style({ width: 168, height: 104 }),
         ]),
-        Space(6),
+        Space(5),
         Line(366, 1),
-        Space(6),
+        Space(5),
         Text({ str: pvLine1, maxLines: 1 }).style({ width: 366, height: 28, fontSize: 20, textColor: GREEN }),
         Text({ str: pvLine2, maxLines: 1 }).style({ width: 366, height: 26, fontSize: 18, textColor: DIM }),
       ]).style({ width: 366, height: 170 }),
@@ -371,12 +371,13 @@ function ClassicDash(): UI {
     TopLine(),
     Space(14),
     Row({ align: 'center' }, [
-      Tile(0, tileTexts, 'Texts', 70),
-      Tile(1, tileToday, 'Today', 74, 26),
-      Tile(2, tileTomorrow, 'Tomorrow', 92, 26),
-      Tile(3, undefined, 'Claude', 74),
-      Tile(4, tilePeople, 'People', 74),
-      Tile(5, tileTasks, 'Tasks', 70),
+      Tile(0, tileTexts, 'Texts', 58),
+      Tile(1, tileToday, 'Today', 72, 26),
+      Tile(2, tileTomorrow, 'Tomorrow', 86, 26),
+      Tile(3, undefined, 'Claude', 66),
+      Tile(4, tilePeople, 'People', 64),
+      Tile(5, tileTasks, 'Tasks', 58),
+      Tile(7, '?', 'Test', 52),
       Tile(6, '×', 'Close', 52),
     ]),
     Space(10),
@@ -392,6 +393,36 @@ function Dash(): UI {
   if (style === 2) return FrameDash()
   if (style === 3) return OrbDash()
   return ClassicDash()
+}
+
+// A try-out of the helpers, at the size and place one would have beside a conversation.
+function Helpers(): UI {
+  return Row({ align: 'center' }, [
+    Image({ res: helperPic }).style({ width: 172, height: 172 }),
+    Space(12),
+    Column({}, [
+      Titled2(helperTitle),
+      Text({ str: helperLook, maxLines: 1 }).style({ width: 324, height: 30, fontSize: 20, textColor: DIM }),
+      Text({ str: 'This is how words would look beside me.', maxLines: 2 }).style({ width: 324, height: 70, fontSize: 24 }),
+      Space(8),
+      Row({ align: 'center' }, [
+        Key('helpers', 0, 'Next', 100),
+        Space(8),
+        Key('helpers', 1, 'Look', 100),
+        Space(8),
+        Key('helpers', 2, 'Back', 100),
+      ]),
+    ]).style({ width: 324, height: 190 }),
+  ]).theme({ textColor: GREEN }).style(SCREEN)
+}
+
+/** A narrower title, beside a picture. */
+function Titled2(str: State<string>): UI {
+  return Row({ align: 'center' }, [
+    Text({ str, maxLines: 1 }).style({ width: 302, height: 32, fontSize: 22 }),
+    Space(6),
+    Mic(),
+  ]).style({ width: 324, height: 32 })
 }
 
 // One task at a time. Next is the main button, so a stray press never marks one done.
@@ -604,6 +635,7 @@ export class GlassesScene extends UIScene {
       dash: Dash,
       inbox: Inbox,
       tasks: Tasks,
+      helpers: Helpers,
       calendar: Calendar,
       call: Call,
       reply: QuickReply,

@@ -17,7 +17,7 @@ export const CANNED = [
   'Thanks',
 ]
 
-export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'tasks' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'card' | 'alert'
+export type Route = 'home' | 'dash' | 'inbox' | 'reply' | 'dictate' | 'confirm' | 'tasks' | 'calendar' | 'call' | 'answer' | 'people' | 'offer' | 'card' | 'alert' | 'helpers'
 // The app opens small: 'home' is the clock in the corner. A press opens 'dash', the dashboard,
 // and its buttons lead to the cards: texts, today's tasks, the calendar.
 export const nav = navigationController({ initialRoute: 'home' })
@@ -144,9 +144,9 @@ export const tilePeople = state('–')
 export const tileTasks = state('–')
 // The other dashboard styles: a count for each item, by its number in ACTIONS.dash, and a preview of the
 // highlighted one. `tones` lights the highlighted name and dims the rest.
-export const counts = ['0', '–', '–', '', '–', '–', ''].map(c => state(c))
-export const strips = ['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×'].map(c => state(c))
-export const tones = [0, 1, 2, 3, 4, 5, 6].map(() => state(0x2ea646))
+export const counts = ['0', '–', '–', '', '–', '–', '', ''].map(c => state(c))
+export const strips = ['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×', 'Test'].map(c => state(c))
+export const tones = [0, 1, 2, 3, 4, 5, 6, 7].map(() => state(0x2ea646))
 export const dashTime = state('')           // "7:46", for the big clock
 export const dashDate = state('')           // the rest of the top line
 /** The roomy preview. Two texts use the four parts; anything else is a heading and up to five lines. */
@@ -199,7 +199,7 @@ export const confirmText = state('')
 export const GREEN = 0x44ff66
 export const BLACK = 0x000000
 const COUNT: Record<Route, number> = {
-  home: 1, dash: 7, inbox: 5, reply: 3, dictate: 3, confirm: 2, tasks: 4, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, card: 2, alert: 1,
+  home: 1, dash: 8, helpers: 3, inbox: 5, reply: 3, dictate: 3, confirm: 2, tasks: 4, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, card: 2, alert: 1,
 }
 
 function ringSet(n: number): State<number>[] {
@@ -211,7 +211,7 @@ function ringSet(n: number): State<number>[] {
 /** Outline color of each button, by screen. Green on the highlighted one. */
 export const rings: Record<Route, State<number>[]> = {
   people: ringSet(4), offer: ringSet(3),
-  card: ringSet(2), alert: ringSet(1), home: ringSet(1), dash: ringSet(7), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
+  card: ringSet(2), alert: ringSet(1), home: ringSet(1), dash: ringSet(8), helpers: ringSet(3), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
   confirm: ringSet(2), tasks: ringSet(4), calendar: ringSet(1), call: ringSet(3), answer: ringSet(3),
 }
 /** True when the glasses' built-in focus drives the buttons instead of this app's highlight. */
@@ -259,7 +259,8 @@ const ACTIONS: Record<Route, Array<() => void>> = {
   home: [() => openDash()],
   alert: [() => closeAlert()],
   card: [() => answerCard(), () => { void ignoreCard() }],
-  dash: [() => openTexts(), () => openCalendar('today'), () => openCalendar('tomorrow'), () => openAsk(), () => openPeople(), () => openTasks(), () => collapse()],
+  dash: [() => openTexts(), () => openCalendar('today'), () => openCalendar('tomorrow'), () => openAsk(), () => openPeople(), () => openTasks(), () => collapse(), () => openHelpers()],
+  helpers: [() => nextHelper(), () => nextLook(), () => back()],
   // Next is the main button, so a stray press never texts or calls anyone.
   people: [() => nextPerson(), () => textTo(), () => askCall(), () => back()],
   answer: [() => answerMore(), () => openAsk(), () => back()],
@@ -316,7 +317,7 @@ function awake(): void {
       collapse()
       if (waiting) flash('No answer, so nothing was done.', 5000)
     }
-  }, route() === 'answer' ? IDLE_ANSWER_MS : route() === 'dictate' || route() === 'offer' ? IDLE_DICTATED_MS : route() === 'confirm' && tripName() ? 8000 : IDLE_MS)
+  }, route() === 'answer' || route() === 'helpers' ? IDLE_ANSWER_MS : route() === 'dictate' || route() === 'offer' ? IDLE_DICTATED_MS : route() === 'confirm' && tripName() ? 8000 : IDLE_MS)
 }
 
 /** A press on the corner: the dashboard, with Claude highlighted, so a second press starts talking. */
@@ -330,13 +331,13 @@ function openDash(): void {
 
 // ---- Dashboard styles ------------------------------------------------------------
 
-const LIST_ORDER = [3, 0, 1, 2, 4, 5, 6]          // Claude, Texts, Today, Tomorrow, People, Tasks, Close
+const LIST_ORDER = [3, 0, 1, 2, 4, 5, 7, 6]       // Claude, Texts, Today, Tomorrow, People, Tasks, Test, Close
 export const DASH_STYLES = [
   { name: 'Side list', order: LIST_ORDER },
   { name: 'Big clock', order: LIST_ORDER },
   { name: 'HUD frame', order: LIST_ORDER },
   { name: 'Claude first', order: LIST_ORDER },
-  { name: 'Classic', order: [0, 1, 2, 3, 4, 5, 6] },
+  { name: 'Classic', order: [0, 1, 2, 3, 4, 5, 7, 6] },
 ]
 let dashStyle = 0
 export const dashStyleLabels = DASH_STYLES.map(s => state(s.name))
@@ -416,6 +417,7 @@ function showPreview(): void {
       if (tasks.length) small = [tasks[0].title, tasks[0].label || (tasks[1] ? `then ${tasks[1].title}` : '')]
       break
     }
+    case 7: head = 'Test'; lines = ['Try out the helpers']; break
     default: head = 'Close'; lines = ['Back to the clock']
   }
   const left = lines.length - 5
@@ -430,6 +432,28 @@ function showPreview(): void {
   put(pvLine1, small ? small[0] : flat(lines[0] ?? ''))
   put(pvLine2, small ? small[1] : lines[1] ? `${clip(flat(lines[1]), 30)}${more > 0 ? `  (+${more} more)` : ''}` : '')
 }
+
+// ---- Helpers: a try-out --------------------------------------------------------------
+//
+// Little characters that may take the place of the orb. This only shows them on the real lens, in three
+// ways of drawing, to see which ones read well there.
+
+const HELPERS = ['Robot', 'Sloth', 'Ghost']
+const LOOKS = [['3d', '3D'], ['soft', 'Soft'], ['flat', 'Flat']]
+let helper = 0
+let look = 0
+export const helperPic = state('@helper-robot-3d.png')
+export const helperTitle = state('Robot')
+export const helperLook = state('3D')
+
+function showHelper(): void {
+  put(helperPic, `@helper-${HELPERS[helper].toLowerCase()}-${LOOKS[look][0]}.png`)
+  put(helperTitle, `${HELPERS[helper]}  ·  ${helper + 1} of ${HELPERS.length}`)
+  put(helperLook, `Look: ${LOOKS[look][1]}`)
+}
+function openHelpers(): void { showHelper(); nav.push('helpers'); enter() }
+function nextHelper(): void { helper = (helper + 1) % HELPERS.length; showHelper() }
+function nextLook(): void { look = (look + 1) % LOOKS.length; showHelper() }
 
 function openTexts(): void {
   if (messages.length === 0) {
@@ -575,7 +599,7 @@ function showDash(): void {
   put(dashDate, (topOn.time ? topParts().slice(1) : topParts()).join(' · '))
   const n = [String(messages.length), today ? String(today.length) : '–', tomorrow ? String(tomorrow.length) : '–', '', tilePeople.get(), tileTasks.get(), '']
   n.forEach((c, i) => put(counts[i], c))
-  ;['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×'].forEach((name, i) => put(strips[i], n[i] && n[i] !== '–' ? `${name} ${n[i]}` : name))
+  ;['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×', 'Test'].forEach((name, i) => put(strips[i], n[i] && n[i] !== '–' ? `${name} ${n[i]}` : name))
   if (route() === 'dash') showPreview()
 }
 

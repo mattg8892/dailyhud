@@ -5,9 +5,9 @@ import {
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
 import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pvLine1, pvLine2, pvText, pvWho, strips, tones } from './model'
-import { noteKey } from './crown'
+import { noteKey, realTurn } from './crown'
 import { hint, hintOn, pressed } from './model'
-import { CHAT_HOME, WIDTHS, chatBody, chatHead, iconLit, room, shows } from './model'
+import { CHAT_HOME, WIDTHS, chatBody, chatFont, chatHead, chatSmall, frameOn, room, shows } from './model'
 import { micDot } from './voice'
 import { readTone, CHAT, chatAsked, chatAskedH, chatSaid, chatSaidH, chatWas, chatWasH } from './model'
 import { helperOn, motionFails, motionReady, motions, orbShown, stillOn, stillPic, type Motion } from './helper'
@@ -62,8 +62,7 @@ function Boxed(inside: () => UI): UI {
   return Row({}, [
     Space(132),
     Stack({}, [
-      Image({ res: '@chat-frame.svg' }).style({ width: 376, height: 142 }),
-      inside(),
+      inside(),                                    // the outline is always up: see buildContent
     ]).style({ width: 376, height: 142 }),
   ])
 }
@@ -415,11 +414,11 @@ function ClassicDash(): UI {
 function Icon(i: number, res: string): UI {
   return Column({ align: 'center' }, [
     Row({ align: 'center', justify: 'center' }, [
-      Image({ res }).style({ width: 20, height: 20, opacity: iconLit[i] }),
+      Image({ res }).style({ width: 20, height: 20 }),
       Space(5),
-      Text({ str: counts[i], maxLines: 1 }).style({ width: 22, fontSize: 20, textColor: tones[i] }),
+      Text({ str: counts[i], maxLines: 1 }).style({ width: 22, fontSize: 20, textColor: GREEN }),
     ]).style({ width: 56, height: 25 }),
-    Bar(i, 44, 3),
+    Bar(i, 48, 3),
   ]).style({ width: 56, height: 28, focusable: builtInFocus }).onClick(() => tap('dash', i))
 }
 
@@ -531,10 +530,10 @@ function Dictate(): UI {
 function ChatBox(): UI {
   return Scroll({ axis: 'vertical', controller: answerScroller }, [
     Column({}, [
-      Text({ str: chatWas, maxLines: 2, align: 'end' }).style({ width: 354, height: chatWasH, fontSize: 20, textColor: DIM }),
-      Text({ str: chatSaid, maxLines: 3 }).style({ width: 354, height: chatSaidH, fontSize: 20, textColor: DIM }),
-      Text({ str: chatAsked, maxLines: 2, align: 'end' }).style({ width: 354, height: chatAskedH, fontSize: 20, textColor: DIM }),
-      Text({ str: ansText }).style({ width: 354, fontSize: 22, textColor: readTone }),
+      Text({ str: chatWas, maxLines: 2, align: 'end' }).style({ width: 354, height: chatWasH, fontSize: chatSmall, textColor: DIM }),
+      Text({ str: chatSaid, maxLines: 3 }).style({ width: 354, height: chatSaidH, fontSize: chatSmall, textColor: DIM }),
+      Text({ str: chatAsked, maxLines: 2, align: 'end' }).style({ width: 354, height: chatAskedH, fontSize: chatSmall, textColor: DIM }),
+      Text({ str: ansText }).style({ width: 354, fontSize: chatFont, textColor: readTone }),
       Space(CHAT.tail),
     ]).style({ width: 354 }),
   ]).style({ width: 354, height: CHAT.view, focusable: false })
@@ -567,7 +566,6 @@ function Answer(): UI {
     Row({}, [
       Space(132),                                  // the character is here: see Helper
       Stack({}, [
-        Image({ res: '@chat-frame.svg' }).style({ width: 376, height: 142 }),
         ChatBox(),
       ]).style({ width: 376, height: 142 }),
     ]),
@@ -603,7 +601,6 @@ function Offer(): UI {
 
 export class GlassesScene extends UIScene {
   private lastPress = 0
-  private lastTurn = { code: 0, at: 0 }
 
   // In highlight mode no button takes the glasses' own focus, so every crown event lands here:
   // a press runs the highlighted button, a turn moves the highlight.
@@ -626,10 +623,7 @@ export class GlassesScene extends UIScene {
       return
     }
     if (builtInFocus.get()) return
-    // The same key twice within a few hundredths of a second is one turn reported twice.
-    if (event.code === this.lastTurn.code && now - this.lastTurn.at < 60) return
-    this.lastTurn = { code: event.code, at: now }
-    moveHighlight(step)
+    if (realTurn(event.code, now)) moveHighlight(step)
   }
 
   protected override buildContent(): UI {
@@ -659,6 +653,7 @@ export class GlassesScene extends UIScene {
       if (change.from?.name === 'card' || change.from?.name === 'alert') cardLeft()
       enter()
     }).style({ width: FULL, height: FULL }),
+      Image({ res: '@chat-frame.svg' }).style({ width: 376, height: 142, translateX: 148, translateY: 38, opacity: frameOn }),
       Helper(),
       // A short message along the bottom, for things done without a press.
       Stack({}, [

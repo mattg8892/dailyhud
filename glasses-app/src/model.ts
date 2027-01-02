@@ -5,7 +5,7 @@ import { hushAloud, sayAloud } from './link'
 import { earLevel, startRecording, type Recording } from './recorder'
 import { alertDone, askStart, askWait, callAction, dialPerson, eventAdd, explain, hub, ignoreMessage, sendReply, taskAdd, taskChange, taskDone, textPerson, navStart, tidy, warm, type Place, type Draft, type Hub, type Message, type Task } from './link'
 import { mark, oops } from './blackbox'
-import { isOrb, showMood, type Mood } from './helper'
+import { holdOff, isOrb, showMood, type Mood } from './helper'
 import { distanceText, endTrip, guide, onGuide, places, setTrip, tripName } from './trip'
 
 export const CANNED = [
@@ -142,7 +142,6 @@ export const tileTasks = state('–')
 export const counts = ['0', '–', '–', '', '–', '–', ''].map(c => state(c))
 export const strips = ['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×'].map(c => state(c))
 export const tones = [0, 1, 2, 3, 4, 5, 6].map(() => state(0x2ea646))
-export const iconLit = [0, 1, 2, 3, 4, 5, 6].map(() => state(0.6))   // the small icons on the chat home
 export const dashTime = state('')           // "7:46", for the big clock
 export const dashDate = state('')           // the rest of the top line
 /** The roomy preview. Two texts use the four parts; anything else is a heading and up to five lines. */
@@ -249,17 +248,49 @@ export const crownStatus = state('Highlight mode: this app moves the highlight.'
 let selected = 0
 let mainButton = 0     // the button a press runs when the glasses' own focus has nothing selected
 
-function paint(): void {
-  const here = route()
-  for (const name of Object.keys(rings) as Route[]) {
-    rings[name].forEach((ring, i) => {
-      ring.set(!builtInFocus.get() && name === here && i === selected ? GREEN : BLACK)
-    })
-  }
-  if (here !== 'dash') return
-  tones.forEach((tone, i) => put(tone, builtInFocus.get() || i === selected ? GREEN : 0x2ea646))
-  iconLit.forEach((x, i) => put(x, builtInFocus.get() || i === selected ? 1 : 0.6))
+// Everything that changes on the lens goes over Bluetooth, so a turn of the crown sends as little as it can: one
+// underline goes out and another lights up. What belongs to the new spot (the preview on the dashboard) follows
+// once the crown rests, so nothing piles up in front of the next turn.
+export const turning = { drawMs: 80, previewMs: 250 }
+let ringUp: State<number> | undefined
+let drawnAt = 0
+let drawNext: ReturnType<typeof setTimeout> | undefined
+let previewNext: ReturnType<typeof setTimeout> | undefined
+/** The box beside the character is the same on most screens, so it stays on the lens instead of being sent each time. */
+export const frameOn = state(0)
+
+function paintRing(): void {
+  if (drawNext) clearTimeout(drawNext)
+  drawNext = undefined
+  drawnAt = Date.now()
+  const ring = builtInFocus.get() ? undefined : rings[route()][selected]
+  if (ringUp && ringUp !== ring) put(ringUp, BLACK)
+  if (ring) put(ring, GREEN)
+  ringUp = ring
+}
+
+function paintSpot(): void {
+  if (previewNext) clearTimeout(previewNext)
+  previewNext = undefined
+  if (route() !== 'dash') return
+  if (dashStyle !== CHAT_HOME) tones.forEach((tone, i) => put(tone, builtInFocus.get() || i === selected ? GREEN : 0x2ea646))
   showPreview()
+}
+
+function paint(): void {
+  paintRing()
+  paintSpot()
+}
+
+/** The crown moved: the highlight at once, or with the next drawing when it spins; the rest when it rests. */
+function paintTurn(): void {
+  const wait = drawnAt + turning.drawMs - Date.now()
+  if (wait <= 0) paintRing()
+  else if (!drawNext) drawNext = setTimeout(paintRing, wait)
+  if (route() !== 'dash') return
+  if (turning.previewMs <= 0) { paintSpot(); return }
+  if (previewNext) clearTimeout(previewNext)
+  previewNext = setTimeout(paintSpot, turning.previewMs)
 }
 
 /** Call after any change of screen: the highlight starts on the first (main) button. */
@@ -268,6 +299,8 @@ export function enter(first?: number): void {
   const start = first !== undefined && all.includes(first) ? first : all[0]
   mark(`screen: ${route()}`)
   screenAt = Date.now()
+  const here = route()
+  put(frameOn, here === 'home' || here === 'card' || here === 'alert' || (here === 'dash' && dashStyle !== CHAT_HOME) ? 0 : 1)
   selected = start
   mainButton = start
   paint()
@@ -275,13 +308,14 @@ export function enter(first?: number): void {
 }
 
 export function moveHighlight(step: 1 | -1): void {
+  holdOff()
   // On the way somewhere, a turn of the crown on the clock screen offers to end the directions.
   if (route() === 'home' && tripName()) { askEndTrip(); return }
   if (onCard()) holdCard()
   awake()
   const all = orderOf(route())                     // the crown follows the order on screen
   selected = all[(Math.max(0, all.indexOf(selected)) + step + all.length) % all.length]
-  paint()
+  paintTurn()
 }
 
 const ACTIONS: Record<Route, Array<() => void>> = {
@@ -321,6 +355,7 @@ export function onClose(): boolean { return route() === 'dash' && selected === 6
 export function press(): void {
   const was = route()
   if (was === 'home' && Date.now() - closedAt < again.ms) return
+  holdOff()
   pressed()
   awake()
   run(was, builtInFocus.get() ? mainButton : selected)
@@ -359,7 +394,6 @@ function openDash(): void {
   nav.push('dash')
   dashAt = 3
   enter(3)
-  glad = Date.now() + 2000
 }
 
 // ---- Dashboard styles ------------------------------------------------------------
@@ -375,7 +409,6 @@ export const DASH_STYLES = [
 ]
 export const CHAT_HOME = 5
 let dashAt = 3                    // the item last opened, so that Back returns to it
-let glad = 0                      // the character is happy to see you until then
 let dashStyle = CHAT_HOME
 export const dashStyleLabels = DASH_STYLES.map(s => state(s.name))
 export function dashStyleNow(): number { return dashStyle }
@@ -904,7 +937,7 @@ export function demoHelper(): void {
 /** What the character is up to on this screen. */
 function moodFor(here: Route, hearing: boolean, working: boolean): Mood | undefined {
   if (here === 'dictate') return hearing ? 'listening' : working ? 'thinking' : 'idle'
-  if (here === 'dash') return dashStyle !== CHAT_HOME ? undefined : Date.now() < glad ? 'happy' : 'idle'
+  if (here === 'dash') return dashStyle !== CHAT_HOME ? undefined : 'idle'      // one picture: a second one would hold up the crown
   if (here === 'home') return undefined
   // It is the one telling you: it talks at first, and for as long as a long text keeps moving.
   if (here === 'card' || here === 'alert') return Date.now() < telling || cardMover !== undefined ? 'speaking' : 'idle'
@@ -1621,6 +1654,7 @@ export const SCROLL_MAX = 16           // slider steps of half a second: 0 is of
 /** What fits: letters on a line (as the lens wraps it, and to be safe), a line's height, and how many lines show. */
 interface Fit { wrap: number; safe: number; px: number; lines: number }
 export const TEXT_MAX = 10             // slider steps of 2: 0 is 24, 10 is 44
+export const TEXT_MIN = -3             // and -3 is 18, the smallest that can still be read on the lens
 const TEXT_START = 4                   // 32
 export const textSteps = state(TEXT_START)
 export const textLabel = state('')
@@ -1629,7 +1663,13 @@ export const cardLines = state(3)
 export const inboxFont = state(28)
 
 // Answers, in the box beside the character. What was said before them is a size smaller, and dim.
-const CHAT_FIT: Fit = { wrap: 27, safe: 24, px: 29, lines: 4 }
+export const chatFont = state(22)
+export const chatSmall = state(20)       // what was said before
+function chatFit(): Fit {
+  const f = chatFont.get()
+  return { wrap: Math.floor(27 * 22 / f), safe: Math.floor(24 * 22 / f), px: Math.round(29 * f / 22), lines: f < 20 ? 5 : 4 }
+}
+let CHAT_FIT = chatFit()
 export const CHAT = { view: 134, small: 27, tail: 32 }       // tail: room under the last line, so a new one is in sight at once
 const SMALL_WRAP = 28
 // Your own words, and questions to confirm, in the same box.
@@ -1666,12 +1706,15 @@ export function toggleTone(): void {
 /** Sets the size. `save` is false while the slider is still being dragged. */
 export function setTextSize(value: number, save = true): void {
   const n = Number(value)
-  put(textSteps, Math.max(0, Math.min(TEXT_MAX, Math.round(Number.isFinite(n) ? n : TEXT_START))))
+  put(textSteps, Math.max(TEXT_MIN, Math.min(TEXT_MAX, Math.round(Number.isFinite(n) ? n : TEXT_START))))
   put(cardFont, 24 + 2 * textSteps.get())
-  put(inboxFont, cardFont.get() - 4)
+  put(inboxFont, Math.max(18, cardFont.get() - 4))
+  put(chatFont, Math.min(22, cardFont.get()))          // answers are never larger than texts
+  put(chatSmall, Math.min(20, cardFont.get()))
+  CHAT_FIT = chatFit()
   put(cardLines, cardFit().lines)
   put(textLabel, `Text size: ${cardFont.get()}${textSteps.get() === TEXT_START ? ' (standard)' : ''}`)
-  if (route() === 'inbox') relayout()
+  if (route() === 'inbox' || (save && route() === 'answer')) relayout()
   else pagedFor = ''
   if (save) void storage.set('textSteps', textSteps.get()).catch(() => undefined)
 }
@@ -3007,7 +3050,6 @@ function showAnswer(title: string, text: string, how: 'write' | 'on' | 'whole' =
 // was said before goes out of sight at the top. A moment after the last word it is the user's turn.
 
 const DRAW_MS = 200               // each drawing goes over Bluetooth: faster than this, words go up two or three at a time
-const LINE_LETTERS = 25           // about what a line of the box holds
 let words: string[] = []
 let wordAt = 0                    // how many of them are up
 let writing = false
@@ -3046,7 +3088,7 @@ function dip(): void {
     wrote()
     return
   }
-  const letterMs = penSec() * 1000 / LINE_LETTERS
+  const letterMs = penSec() * 1000 / (CHAT_FIT.wrap - 2)
   let ms = 0
   do ms += (words[wordAt++].length + 1) * letterMs
   while (wordAt < words.length && ms < DRAW_MS)

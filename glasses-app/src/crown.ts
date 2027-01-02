@@ -27,3 +27,22 @@ export function noteKey(code: number): 0 | 1 | -1 {
   if (learnedBackward === undefined) learnedBackward = code
   return code === learnedBackward ? -1 : 1
 }
+
+// The glasses sometimes report one turn twice, within a few hundredths of a second. But when the link is busy,
+// separate turns come in just as close together, and dropping those made the crown feel dead. So this keeps count
+// of whether turns come in pairs here, and only then takes two for one.
+let turn = { code: 0, at: 0, n: 0 }
+let pairs = 0
+let singles = 0
+export function realTurn(code: number, now: number): boolean {
+  if (code === turn.code && now - turn.at < 60) {
+    turn.at = now
+    turn.n++
+    return pairs >= singles ? turn.n % 2 === 1 : true
+  }
+  if (turn.n === 1) singles++
+  if (turn.n === 2) pairs++
+  if (pairs + singles > 20) { pairs /= 2; singles /= 2 }
+  turn = { code, at: now, n: 1 }
+  return true
+}

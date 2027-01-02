@@ -2,7 +2,7 @@ import { Button, clipboard, Column, Dimension, Image, Row, Scroll, Slider, Space
 import { setKey } from './link'
 import { keysSeen } from './crown'
 import { helperStatus, motionLabel, nextMotion, setWho, whoLabels } from './helper'
-import { toneLabel, toggleTone, demoHelper, dashStyleLabels, setDashStyle, TEXT_MAX, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
+import { toneLabel, toggleTone, demoHelper, dashStyleLabels, setDashStyle, TEXT_MAX, TEXT_MIN, nudgeTextSize, setTextSize, textLabel, textSteps, scrollTest, toggleOrb, orbLabel, toggleBell, bellLabel, cardStatus, drawStatus, styleLabel, toggleScrollStyle, micLabel, micLog, toggleMic, GAP_MAX, gapLabel, nudgeGap, nudgeScroll, SCROLL_MAX, scrollLabel, scrollSteps, setGap, setScroll, topGap, crownStatus, inboxText, inboxTitle, linkStatus, refresh, toggleCrownMode, toggleTop, topLabels, weatherStatus, type TopItem } from './model'
 import { updateWeather } from './weather'
 import { saveWake, teach, teachLine, toggleVoice, voiceHelp, voiceLabel, voiceStatus, wakeName, wakeText } from './voice'
 import { tripStatus } from './trip'
@@ -182,14 +182,14 @@ export class PhoneScene extends UIScene {
         Row({ align: 'center', justify: 'between' }, [
           Button({ label: '◀' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
             .onClick(() => nudgeTextSize(-1)),
-          Slider({ bind: textSteps, min: 0, max: TEXT_MAX, step: 1 }).style({ width: Dimension.percent(0.58), height: 48 })
+          Slider({ bind: textSteps, min: TEXT_MIN, max: TEXT_MAX, step: 1 }).style({ width: Dimension.percent(0.58), height: 48 })
             .onEvent('valueChange', event => setTextSize((event.data as { value: number }).value, false))
             .onEvent('valueCommit', event => setTextSize((event.data as { value: number }).value)),
           Button({ label: '▶' }).design({ kind: 'secondary' }).style({ width: 56, height: 48, borderRadius: 12 })
             .onClick(() => nudgeTextSize(1)),
         ]).style({ width: FULL }),
         Space(4),
-        Text({ str: 'Sets the size of new-text pop-ups and of the Texts screen. Bigger letters show fewer lines at once, and longer texts scroll.' })
+        Text({ str: 'Sets the size of new-text pop-ups and of the Texts screen. Bigger letters show fewer lines at once, and longer texts scroll. Below 22, Claude\'s answers get smaller too.' })
           .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(8),
         Button({ label: toneLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 }).onClick(() => toggleTone()),

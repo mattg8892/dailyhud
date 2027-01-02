@@ -2,7 +2,9 @@
 import net from 'node:net'
 export const toasts: string[] = []
 export const store = new Map<string, unknown>()
-export function state<T>(v: T) { let x = v; return { get: () => x, set: (n: T) => { x = n }, update: (f: (d: T) => void) => { f(x) } } }
+/** How often anything was sent to a screen. */
+export const sent = { n: 0 }
+export function state<T>(v: T) { let x = v; return { get: () => x, set: (n: T) => { x = n; sent.n++ }, update: (f: (d: T) => void) => { f(x) } } }
 export function State(_: unknown, __?: unknown) { /* marks a class as watchable */ }
 export const gps = { on: 0, at: undefined as Record<string, unknown> | undefined, push(_: Record<string, unknown>) { /* nobody listens yet */ } }
 export const location = { phone: {

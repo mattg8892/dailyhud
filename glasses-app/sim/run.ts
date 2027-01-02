@@ -1,6 +1,7 @@
+import * as crown from '../src/crown'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { gps, scrolls, scrollTos, shown, store, toasts, mic } from './rapp-mock'
+import { sent, gps, scrolls, scrollTos, shown, store, toasts, mic } from './rapp-mock'
 import * as box from '../src/blackbox'
 import * as h from '../src/helper'
 import { phone, server, changed, KEY } from './phone'
@@ -17,7 +18,7 @@ async function until(what: string, ok: () => boolean, ms = 12000) { const t = Da
 /** This answer is up, all of it; with or without the question that hands the turn back. */
 const said = (t: string) => [t, `${t} Anything else?`].includes(m.ansText.get())
 const goesOn = async () => { await until('goes on', () => /Anything else\?$/.test(m.ansText.get())); m.collapse() }
-m.reading.hurry = 1000; m.reading.gapMs = 0
+m.reading.hurry = 1000; m.reading.gapMs = 0; m.turning.drawMs = 0; m.turning.previewMs = 0
 /** Turns the crown to button i from the first one, then presses. */
 function go(i: number, from = 0) { for (let n = from; n < i; n++) m.moveHighlight(1); m.press() }
 async function speak(words: string) { phone.heard = words; await until('mic open', () => mic.open > 0); await until('words shown', () => ['Send', 'Add', 'Confirm'].includes(m.useLabel.get()) || at() === 'offer'); await wait(750) }
@@ -84,18 +85,27 @@ const tests: Array<[string, () => Promise<void>]> = [
     const keep = { tasks: phone.tasks, today: phone.today, messages: phone.messages }
     const around = () => { const first = m.rings[at() as 'inbox'].findIndex(r => r.get() === m.GREEN); const seen = [first]; for (let k = 0; k < 9; k++) { m.moveHighlight(1); const i = m.rings[at() as 'inbox'].findIndex(r => r.get() === m.GREEN); if (i === first) break; seen.push(i) } return seen }
     m.collapse(); m.setDashStyle(m.CHAT_HOME); m.collapse(); phone.messages = []; phone.tasks = []; phone.today = []; await m.refresh(); m.press(); assert.equal(at(), 'dash')
-    assert.match(m.chatHead.get(), /^(Good|Hello)/); assert.match(m.chatBody.get(), /^Nothing waiting/); assert.deepEqual(around(), [3, 0, 1, 5, 6]); m.orbTick(); assert.ok(['happy', 'idle'].includes(h.moodNow()!))
+    assert.match(m.chatHead.get(), /^(Good|Hello)/); assert.match(m.chatBody.get(), /^Nothing waiting/); assert.deepEqual(around(), [3, 0, 1, 5, 6]); m.orbTick(); assert.equal(h.moodNow(), 'idle')
     m.moveHighlight(1); m.press(); assert.equal(at(), 'inbox'); assert.match(m.inboxText.get(), /^No texts/); assert.deepEqual(row('inbox'), [4, 5]); assert.deepEqual(around(), [5, 4]); m.press(); assert.equal(at(), 'people', 'New picks who to write to'); assert.equal(m.rings.people[1].get(), m.GREEN); m.run('people', 3); assert.equal(at(), 'inbox')
     phone.messages = [msg('h1', 'Sam', 'Are we still on for tonight? I can drive if you want me to, just say so')]; await m.refresh(); m.collapse(); m.press()
     assert.match(m.chatBody.get(), /^Sam: Are we still on/); assert.ok(m.chatBody.get().split('\n').length <= 4); assert.equal(m.counts[0].get(), '1')
     phone.messages = [msg('h2', 'Sam', 'Ok?'), msg('h3', 'Ann', 'Milk please')]; phone.tasks = [{ id: 'h', title: 'Gate', label: '', today: false }, { id: 'i', title: 'Rent', label: 'due today', today: true, urgent: true }]; phone.today = ['8:00 AM  Haircut']; await m.refresh(); await m.refresh()
-    assert.equal(m.chatBody.get(), 'Sam: Ok?\nNext: 8:00 AM Haircut\nUrgent: Rent'); m.moveHighlight(1); assert.equal(m.chatHead.get(), '2 texts  ·  press to open'); assert.equal(m.chatBody.get(), 'Sam: Ok?\nAnn: Milk please'); assert.equal(m.iconLit[0].get(), 1); assert.ok(m.iconLit[1].get() < 1)
+    assert.equal(m.chatBody.get(), 'Sam: Ok?\nNext: 8:00 AM Haircut\nUrgent: Rent'); m.moveHighlight(1); assert.equal(m.chatHead.get(), '2 texts  ·  press to open'); assert.equal(m.chatBody.get(), 'Sam: Ok?\nAnn: Milk please'); assert.equal(m.frameOn.get(), 1)
     m.moveHighlight(1); assert.equal(m.chatHead.get(), '1 event today  ·  press to open'); m.press(); assert.equal(at(), 'calendar'); assert.deepEqual(row('calendar'), [1]); m.press(); assert.equal(at(), 'dash'); assert.equal(m.rings.dash[1].get(), m.GREEN, 'back on the icon it came from')
     m.moveHighlight(1); m.press(); assert.equal(at(), 'tasks'); assert.deepEqual(around(), [0, 2, 1, 3]); phone.tasks = phone.tasks.slice(0, 1); await m.refresh(); assert.ok(!row('tasks').includes(0)); assert.equal(m.rings.tasks[2].get(), m.GREEN, 'the highlight is on a button that is there'); m.press(); assert.equal(at(), 'confirm', 'Done still asks first'); m.orbTick(); assert.equal(h.moodNow(), 'idle'); m.run('confirm', 1)
     m.collapse(); m.press(); m.run('dash', 0); assert.deepEqual(around(), [0, 1, 2, 3, 5, 4]); m.run('inbox', 3); await until('the first is off', () => m.inboxText.get() === 'Milk please'); assert.ok(!row('inbox').includes(2)); m.run('inbox', 3); await until('all done', () => /^No texts/.test(m.inboxText.get())); assert.equal(at(), 'inbox')
     phone.today = [1, 2, 3, 4, 5, 6, 7].map(n => `${n}:00 PM  Event ${n}`); await m.refresh(); m.collapse(); m.press(); m.run('dash', 1); assert.deepEqual(row('calendar'), [0, 1]); m.press(); assert.equal(m.calText.get(), '6:00 PM  Event 6\n7:00 PM  Event 7'); m.press(); assert.match(m.calText.get(), /^1:00/)
     m.collapse(); m.orbTick(); assert.equal(h.moodNow(), undefined, 'not on the clock'); m.setDashStyle(0); m.collapse(); Object.assign(phone, keep); await m.refresh()
     store.delete('chatHome'); await m.loadDashStyle(); assert.equal(store.get('chatHome'), true); await m.loadDashStyle(); m.setDashStyle(0); m.collapse()
+  }],
+  ['the crown: next to nothing is sent per turn, and no turn is lost when they come in bunched', async () => {
+    m.collapse(); m.setDashStyle(m.CHAT_HOME); m.collapse(); m.turning.drawMs = 80; m.turning.previewMs = 250; m.press(); await wait(300); const lit = () => m.rings.dash.findIndex(x => x.get() === m.GREEN)
+    assert.equal(lit(), 3); let n = sent.n; m.moveHighlight(1); assert.equal(lit(), 0, 'at once'); const first = sent.n - n; assert.ok(first <= 2, `${first} changes`); const head = m.chatHead.get(); await wait(100); assert.equal(m.chatHead.get(), head, 'the box waits'); await wait(250); assert.match(m.chatHead.get(), /^Texts|text/); const all = sent.n - n; assert.ok(all <= 4, `${all} changes`)
+    n = sent.n; for (let i = 0; i < 22; i++) m.moveHighlight(1); await wait(400); assert.equal(lit(), 5, 'every turn counted'); const spin = sent.n - n; assert.ok(spin <= 6, `${spin} changes for 22 turns`); m.moveHighlight(1); m.press(); assert.equal(at(), 'home', 'a press goes by where the crown is, drawn or not'); await wait(300)
+    console.log(`        a turn of the crown: ${first} changes at once, ${all} in all; 22 quick turns: ${spin}`)
+    // One turn reported twice, until it is clear that this does not happen here; then close together means quick.
+    let t = 1000; const turn = (gap: number) => crown.realTurn(39, t += gap); assert.ok(turn(500)); assert.ok(!turn(5)); assert.ok(turn(500)); assert.ok(!turn(5)); for (let i = 0; i < 6; i++) assert.ok(turn(300)); assert.ok(turn(5)); assert.ok(turn(5)); assert.ok(turn(5)); for (let i = 0; i < 20; i++) { turn(400); turn(4) } assert.ok(turn(400)); assert.ok(!turn(4))
+    m.turning.drawMs = 0; m.turning.previewMs = 0; m.setDashStyle(0); m.collapse()
   }],
   ['an urgent task stays up when a text takes the first line', async () => {
     m.collapse(); m.press(); phone.messages = [{ key: 'z', who: 'Ann', app: 'Messages', text: 'hi', when: 1, gone: false }]; await m.refresh(); assert.equal(m.dashText.get(), 'Text from Ann\nUrgent: Gate code 4411'); phone.messages = []; await m.refresh()
@@ -148,7 +158,7 @@ const tests: Array<[string, () => Promise<void>]> = [
   ['the text size slider: limits, saving, and bigger text scrolls', async () => {
     m.setTextSize(99); assert.equal(m.cardFont.get(), 44); assert.equal(m.inboxFont.get(), 40); assert.equal(store.get('textSteps'), 10); m.nudgeTextSize(1); assert.equal(m.textSteps.get(), 10)
     phone.messages = [{ key: 'k7', who: 'Ann', app: 'Messages', text: 'Dinner at six on Friday?', when: 11, gone: false }]; await m.refresh(); assert.equal(m.cardShort.get(), ''); assert.equal(m.cardLong.get(), 'Dinner at six on Friday?'); m.collapse()
-    m.setTextSize(-5); assert.equal(m.cardFont.get(), 24); m.setTextSize(4); assert.equal(m.textLabel.get(), 'Text size: 32 (standard)')
+    m.setTextSize(-9); assert.equal(m.cardFont.get(), 18); assert.equal(m.inboxFont.get(), 18); assert.equal(m.chatFont.get(), 18); assert.equal(store.get('textSteps'), -3); await m.loadTextSize(); assert.equal(m.cardFont.get(), 18); m.setTextSize(0); assert.equal(m.cardFont.get(), 24); assert.equal(m.chatFont.get(), 22); m.setTextSize(4); assert.equal(m.textLabel.get(), 'Text size: 32 (standard)')
     phone.messages = [{ key: 'k8', who: 'Ann', app: 'Messages', text: 'Dinner at six on Friday?', when: 12, gone: false }]; await m.refresh(); assert.equal(m.cardShort.get(), 'Dinner at six on Friday?'); phone.messages = []; await m.refresh(); assert.equal(at(), 'home')
     m.nudgeTextSize(1); await m.loadTextSize(); assert.equal(m.cardFont.get(), 34); m.setTextSize(4)
   }],
@@ -490,7 +500,7 @@ const tests: Array<[string, () => Promise<void>]> = [
     phone.smart = true; await m.refresh(); const s = phone.sames; await m.refresh(); await m.refresh(); assert.equal(phone.sames, s + 2); phone.messages = [{ key: 'n1', who: 'Ann', app: 'Messages', text: 'New', when: 400, gone: false }]; phone.v++; await m.refresh(); assert.equal(at(), 'card'); m.collapse(); phone.up = false; await m.refresh(); phone.up = true; const h = phone.sames; await m.refresh(); assert.equal(phone.sames, h, 'after a lost link: everything'); phone.smart = false; phone.messages = []; await m.refresh(); m.collapse()
   }],
   ['helper: loaded once, one at a time; a picture when it will not play', async () => {
-    h.pace.startMs = 10; h.pace.nextMs = 5; m.collapse(); h.startHelper(); await until('first', () => h.motions.get().length === 1); const all = () => h.motions.get() as h.Motion[]
+    h.pace.quietMs = 0; h.holdOff(); h.pace.startMs = 10; h.pace.nextMs = 5; m.collapse(); h.startHelper(); await until('first', () => h.motions.get().length === 1); const all = () => h.motions.get() as h.Motion[]
     assert.match(all()[0].file, /^@h-ghost-listening-light/); assert.ok(!fs.readdirSync('res').some(f => /smooth/.test(f))); for (const k of ['listening', 'thinking', 'speaking']) for (const w of ['robot', 'ghost', 'alien', 'spirit']) assert.ok(fs.statSync(`res/h-${w}-${k}-light.json`).size < 100000)
     h.showMood('listening'); assert.equal(h.stillOn.get(), 1); assert.equal(h.stillPic.get(), '@h-ghost-listening.png'); h.motionReady(all()[0]); assert.equal(h.stillOn.get(), 0); assert.equal(all()[0].lit.get(), 1)
     await until('second', () => all().length === 2); h.motionReady(all()[1]); await until('third', () => all().length === 3); h.motionReady(all()[2]); assert.match(h.helperStatus.get(), /3 of 3 animations ready/)

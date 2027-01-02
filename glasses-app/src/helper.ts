@@ -32,7 +32,7 @@ export const orbShown = state(0)          // or the orb in its place
 export const whoLabels = WHO.map(w => state(w as string))
 export const motionLabel = state('')
 export const helperStatus = state('')
-export const pace = { startMs: 1500, nextMs: 300, longestMs: 45000 }
+export const pace = { startMs: 1500, nextMs: 300, quietMs: 3000, longestMs: 45000 }
 
 let who = 1
 let how = 0
@@ -94,11 +94,17 @@ function again(): void {
   if (began && who !== ORB && how !== STILL) next(round)
 }
 
+let quietAt = 0
+/** The crown is in use: an animation is a lot to send, so the next one waits until it is not. */
+export function holdOff(): void { quietAt = Date.now() + pace.quietMs }
+
 /** One at a time, so that words and sound still get through meanwhile. */
 function next(my: number): void {
   if (my !== round) return
   const todo = MOVING.find(m => !list.some(x => x.mood === m))
   if (!todo) return
+  const wait = quietAt - Date.now()
+  if (wait > 0) { patience = setTimeout(() => next(my), wait); return }
   load(my, todo)
 }
 

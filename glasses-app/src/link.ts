@@ -87,7 +87,10 @@ export interface Person {
  * contact, a reply to a waiting text, a phone call, or checking off a task.
  */
 export interface Draft {
-  kind?: 'text' | 'reply' | 'call' | 'done' | 'add' | 'change' | 'event' | 'go' | 'stop'
+  /** What else was asked for in the same breath, and what could not be made out. */
+  more?: Draft[]
+  note?: string
+  kind?: 'batch' | 'text' | 'reply' | 'call' | 'done' | 'add' | 'change' | 'event' | 'go' | 'stop'
   id: string
   name: string
   text: string

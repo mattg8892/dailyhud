@@ -5,7 +5,7 @@
 // It never holds what anyone said or wrote, names, places or keys: only the app's own steps.
 import { appContext, state, storage } from 'rapp'
 
-export const VERSION = '0.20.0'
+export const VERSION = '0.21.0'
 const STEPS = 60
 const REPORTS = 5
 export const pace = { beatMs: 10000, saveMs: 1000 }

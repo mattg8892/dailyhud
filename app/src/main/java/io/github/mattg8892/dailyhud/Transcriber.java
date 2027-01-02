@@ -33,7 +33,7 @@ final class Transcriber {
 
     private static final int RATE = 16000;
     private static final long TIMEOUT_MS = 12000;             // per attempt
-    private static final int MAX_BYTES = RATE * 2 * 130;      // a little over two minutes
+    private static final int MAX_BYTES = RATE * 2 * 320;      // a little over five minutes
 
     private static String id = "";
     private static final TreeMap<Integer, byte[]> parts = new TreeMap<>();

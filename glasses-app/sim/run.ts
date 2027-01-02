@@ -19,6 +19,10 @@ async function until(what: string, ok: () => boolean, ms = 12000) { const t = Da
 const said = (t: string) => [t, `${t} Anything else?`].includes(m.ansText.get())
 const goesOn = async () => { await until('goes on', () => /Anything else\?$/.test(m.ansText.get())); m.collapse() }
 m.reading.hurry = 1000; m.reading.gapMs = 0; m.turning.drawMs = 0; m.turning.previewMs = 0
+/** The speed slider, by half seconds a line as it used to be. */
+const pace = (n: number) => n > 0 ? Math.max(1, Math.min(18, Math.round((500 / n - 40) / 20))) : 0
+/** A pop-up has written all of this. */
+const popped = (t: string) => until(t, () => m.cardText.get() === t, 5000)
 /** Turns the crown to button i from the first one, then presses. */
 function go(i: number, from = 0) { for (let n = from; n < i; n++) m.moveHighlight(1); m.press() }
 async function speak(words: string) { phone.heard = words; await until('mic open', () => mic.open > 0); await until('words shown', () => ['Send', 'Add', 'Confirm'].includes(m.useLabel.get()) || at() === 'offer'); await wait(750) }
@@ -66,7 +70,7 @@ const tests: Array<[string, () => Promise<void>]> = [
     m.run('dash', 1); assert.equal(at(), 'calendar'); assert.equal(m.calTitle.get(), 'Today  (1)'); m.press(); assert.equal(at(), 'dash')
     m.run('dash', 2); assert.equal(m.calTitle.get(), 'Tomorrow  (2)'); assert.match(m.calText.get(), /Trash day\n10:30 AM\s+Brunch/); m.press()
     phone.today = []; phone.tomorrow = ['1', '2', '3', '4', '5'].map(n => `${n}:00 PM  Event ${n}`); await m.refresh(); assert.equal(m.tileToday.get(), '–'); assert.match(m.dashText.get(), /Tomorrow: 1:00 PM/)
-    m.run('dash', 1); assert.equal(m.calText.get(), 'Nothing left on your calendar today.'); m.press(); m.run('dash', 2); assert.match(m.calText.get(), /Event 4\n5:00 PM\s+Event 5$/); phone.today = ['3:00 PM  Dentist']
+    m.run('dash', 1); assert.equal(m.calText.get(), 'Nothing left on your calendar today.'); m.press(); m.run('dash', 2); assert.match(m.calText.get(), /Event 3\n4:00 PM\s+Event 4$/); phone.today = ['3:00 PM  Dentist']
   }],
   ['dashboard styles: the crown follows the screen and previews each item', async () => {
     assert.equal(m.dashStyleNow(), m.CHAT_HOME, 'the chat home to begin with'); m.setDashStyle(0); m.collapse(); phone.today = ['3:00 PM  Dentist', '5:30 PM  Parts', '6:00 PM  Gym', '7:00 PM  Dinner', '8:00 PM  Call', '9:00 PM  Bed']
@@ -94,7 +98,7 @@ const tests: Array<[string, () => Promise<void>]> = [
     m.moveHighlight(1); assert.equal(m.chatHead.get(), '1 event today  ·  press to open'); m.press(); assert.equal(at(), 'calendar'); assert.deepEqual(row('calendar'), [1]); m.press(); assert.equal(at(), 'dash'); assert.equal(m.rings.dash[1].get(), m.GREEN, 'back on the icon it came from')
     m.moveHighlight(1); m.press(); assert.equal(at(), 'tasks'); assert.deepEqual(around(), [0, 2, 1, 3]); phone.tasks = phone.tasks.slice(0, 1); await m.refresh(); assert.ok(!row('tasks').includes(0)); assert.equal(m.rings.tasks[2].get(), m.GREEN, 'the highlight is on a button that is there'); m.press(); assert.equal(at(), 'confirm', 'Done still asks first'); m.orbTick(); assert.equal(h.moodNow(), 'idle'); m.run('confirm', 1)
     m.collapse(); m.press(); m.run('dash', 0); assert.deepEqual(around(), [0, 1, 2, 3, 5, 4]); m.run('inbox', 3); await until('the first is off', () => m.inboxText.get() === 'Milk please'); assert.ok(!row('inbox').includes(2)); m.run('inbox', 3); await until('all done', () => /^No texts/.test(m.inboxText.get())); assert.equal(at(), 'inbox')
-    phone.today = [1, 2, 3, 4, 5, 6, 7].map(n => `${n}:00 PM  Event ${n}`); await m.refresh(); m.collapse(); m.press(); m.run('dash', 1); assert.deepEqual(row('calendar'), [0, 1]); m.press(); assert.equal(m.calText.get(), '6:00 PM  Event 6\n7:00 PM  Event 7'); m.press(); assert.match(m.calText.get(), /^1:00/)
+    phone.today = [1, 2, 3, 4, 5, 6, 7].map(n => `${n}:00 PM  Event ${n}`); await m.refresh(); m.collapse(); m.press(); m.run('dash', 1); assert.deepEqual(row('calendar'), [0, 1]); m.press(); assert.equal(m.calText.get(), '5:00 PM  Event 5\n6:00 PM  Event 6\n7:00 PM  Event 7'); m.press(); assert.match(m.calText.get(), /^1:00/)
     m.collapse(); m.orbTick(); assert.equal(h.moodNow(), undefined, 'not on the clock'); m.setDashStyle(0); m.collapse(); Object.assign(phone, keep); await m.refresh()
     store.delete('chatHome'); await m.loadDashStyle(); assert.equal(store.get('chatHome'), true); await m.loadDashStyle(); m.setDashStyle(0); m.collapse()
   }],
@@ -107,7 +111,7 @@ const tests: Array<[string, () => Promise<void>]> = [
     let t = 1000; const turn = (gap: number) => crown.realTurn(39, t += gap); assert.ok(turn(500)); assert.ok(!turn(5)); assert.ok(turn(500)); assert.ok(!turn(5)); for (let i = 0; i < 6; i++) assert.ok(turn(300)); assert.ok(turn(5)); assert.ok(turn(5)); assert.ok(turn(5)); for (let i = 0; i < 20; i++) { turn(400); turn(4) } assert.ok(turn(400)); assert.ok(!turn(4))
     // The text size is dragged while the crown is in use: nothing goes out until it rests, and the crown goes on.
     await wait(500); n = sent.n; const font = m.cardFont.get(); for (let v = 4; v >= -3; v--) m.setTextSize(v, false); const drag = sent.n - n; assert.equal(m.cardFont.get(), font, 'not while dragging'); assert.ok(drag <= 24, `${drag}`); await wait(500); assert.equal(m.cardFont.get(), 18); assert.equal(m.textSlide.get(), 0); assert.equal(store.get('textSteps'), -3)
-    m.press(); await wait(100); const from = lit(); m.moveHighlight(1); await wait(100); assert.notEqual(lit(), from, 'the crown still moves'); m.setTextSize(4); assert.equal(m.cardFont.get(), 32); assert.match(box.copyable(), /Running now.*crown \d+ turns and \d+ presses/); m.collapse()
+    m.press(); await wait(100); const from = lit(); m.moveHighlight(1); await wait(100); assert.notEqual(lit(), from, 'the crown still moves'); m.setTextSize(0); assert.equal(m.cardFont.get(), 24); assert.match(box.copyable(), /Running now.*crown \d+ turns and \d+ presses/); m.collapse()
     m.turning.drawMs = 0; m.turning.previewMs = 0; m.setDashStyle(0); m.collapse()
   }],
   ['an urgent task stays up when a text takes the first line', async () => {
@@ -127,21 +131,21 @@ const tests: Array<[string, () => Promise<void>]> = [
   ['a new text pops up, a press answers it', async () => {
     m.collapse(); await m.refresh()
     phone.messages = [{ key: 'k1', who: 'Ann', app: 'Messages', text: 'Are you coming?', when: 5, gone: false }]; await m.refresh()
-    assert.equal(at(), 'card'); assert.equal(m.cardWho.get(), 'Ann'); assert.equal(m.cardShort.get(), 'Are you coming?'); assert.equal(m.bellCount.get(), '1')
+    assert.equal(at(), 'card'); assert.equal(m.cardWho.get(), 'Ann'); assert.equal(m.cardText.get(), '…', 'the box comes first'); let flashed = 0, lit = 1; const look = setInterval(() => { const f = m.cardFrame.get(); if (f < lit && m.cardText.get() === '…') flashed++; lit = f }, 20); await popped('Are you coming?'); clearInterval(look); assert.equal(flashed, 3); assert.equal(m.bellCount.get(), '1')
     m.press(); assert.equal(at(), 'dictate'); await speak('Yes, on my way'); m.press()
     await until('sent', () => at() === 'home'); const r = phone.log.filter(q => q.op === 'reply'); assert.equal(r.length, 1); assert.equal(r[0].text, 'Yes, on my way'); assert.equal(m.bellCount.get(), '')
   }],
   ['a long reply is shown whole, from its first word, whatever the scroll setting', async () => {
     const long = 'First I have to stop at the yard and drop off the truck, then I will pick up the parts, and after that I should be able to get over to your place by around six thirty tonight.'
     for (const speed of [8, 0, 1]) {
-      m.collapse(); m.setScroll(speed, false); phone.messages = [{ key: 'long' + speed, who: 'Ann', app: 'Messages', text: 'When?', when: 70 + speed, gone: false }]; await m.refresh(); m.press(); await speak(long); assert.equal(m.dictText.get(), long, `speed ${speed}`)
+      m.collapse(); m.setScroll(pace(speed), false); phone.messages = [{ key: 'long' + speed, who: 'Ann', app: 'Messages', text: 'When?', when: 70 + speed, gone: false }]; await m.refresh(); m.press(); await speak(long); assert.equal(m.dictText.get(), long, `speed ${speed}`)
     }
     scrolls.length = 0; await until('reached the end', () => scrolls.some(Number.isNaN), 9000); const n = scrolls.length; await until('starts over', () => scrolls.length > n + 5, 9000); assert.equal(at(), 'dictate')
-    m.setScroll(0, false); m.collapse(); m.press(); m.press(); phone.ask = { state: 'done', answer: 'Reply', draft: { kind: 'reply', id: 'long1', name: 'Ann', text: long } }; await speak('reply to Ann'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmText.get(), long); scrolls.length = 0; await until('moves', () => scrolls.length > 5, 15000); m.collapse(); phone.messages = []; m.setScroll(8, false); await m.refresh()
+    m.setScroll(pace(0), false); m.collapse(); m.press(); m.press(); phone.ask = { state: 'done', answer: 'Reply', draft: { kind: 'reply', id: 'long1', name: 'Ann', text: long } }; await speak('reply to Ann'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmText.get(), long); scrolls.length = 0; await until('moves', () => scrolls.length > 5, 15000); m.collapse(); phone.messages = []; m.setScroll(pace(8), false); await m.refresh()
   }],
   ['a short text flashes, stays 12 seconds, then leaves', async () => {
     phone.messages = [{ key: 'k2', who: 'Ann', app: 'Messages', text: 'Call me', when: 6, gone: false }]; await m.refresh(); const t = Date.now()
-    await until('outline off', () => m.cardFrame.get() === 0, 600); await wait(3200); assert.equal(m.cardFrame.get(), 1); assert.equal(at(), 'card')
+    await wait(2200); assert.equal(m.cardFrame.get(), 1); assert.equal(at(), 'card')
     await m.refresh(); await until('gone', () => at() === 'home', 14000); assert.ok(Date.now() - t > 11500); await m.refresh(); assert.equal(at(), 'home', 'must not pop up twice')
   }],
   ['turn the crown to Ignore, then press: off the glasses, not replied to', async () => {
@@ -153,17 +157,17 @@ const tests: Array<[string, () => Promise<void>]> = [
     phone.messages = [{ key: 'k10', who: 'Ann', app: 'Messages', text: 'Hey', when: 21, gone: false }]; await m.refresh(); await wait(8000); m.moveHighlight(1); await wait(6000); assert.equal(at(), 'card'); await until('gone', () => at() === 'home', 5000); phone.messages = []; await m.refresh()
   }],
   ['a long text glides in small steps to its end, then leaves', async () => {
-    m.setScroll(1, false); scrolls.length = 0; const text = 'This one is long enough that it cannot fit in the box, so it has to glide upward the whole way until the last word can be read.'
-    phone.messages = [{ key: 'k3', who: 'Bob', app: 'Messages', text, when: 7, gone: false }]; await m.refresh(); assert.equal(m.cardLong.get(), text); assert.equal(m.cardShort.get(), '')
-    await until('the end', () => scrolls.some(Number.isNaN)); const s = scrolls.filter(n => !Number.isNaN(n)); assert.ok(s.length > 10 && new Set(s).size === 1, 'even steps')
-    await until('gone', () => at() === 'home', 14000); m.setScroll(8, false)
+    m.setScroll(pace(1), false); m.reading.hurry = 1; scrolls.length = 0; const text = 'This one is long enough that it cannot fit in the box, so it has to glide upward the whole way until the last word can be read.'
+    phone.messages = [{ key: 'k3', who: 'Bob', app: 'Messages', text, when: 7, gone: false }]; await m.refresh(); await until('written', () => m.cardText.get() === text, 12000)
+    m.reading.hurry = 1000; const s = scrolls.filter(n => !Number.isNaN(n)); assert.ok(s.length > 5 && Math.max(...s) < 20, 'small steps')
+    await until('gone', () => at() === 'home', 14000); m.setScroll(pace(8), false)
   }],
   ['the text size slider: limits, saving, and bigger text scrolls', async () => {
-    m.setTextSize(99); assert.equal(m.cardFont.get(), 44); assert.equal(m.inboxFont.get(), 40); assert.equal(store.get('textSteps'), 10); m.nudgeTextSize(1); assert.equal(m.textSteps.get(), 10)
-    phone.messages = [{ key: 'k7', who: 'Ann', app: 'Messages', text: 'Dinner at six on Friday?', when: 11, gone: false }]; await m.refresh(); assert.equal(m.cardShort.get(), ''); assert.equal(m.cardLong.get(), 'Dinner at six on Friday?'); m.collapse()
-    m.setTextSize(-9); assert.equal(m.cardFont.get(), 18); assert.equal(m.inboxFont.get(), 18); assert.equal(m.chatFont.get(), 18); assert.equal(store.get('textSteps'), -3); await m.loadTextSize(); assert.equal(m.cardFont.get(), 18); m.setTextSize(0); assert.equal(m.cardFont.get(), 24); assert.equal(m.chatFont.get(), 22); m.setTextSize(4); assert.equal(m.textLabel.get(), 'Text size: 32 (standard)')
-    phone.messages = [{ key: 'k8', who: 'Ann', app: 'Messages', text: 'Dinner at six on Friday?', when: 12, gone: false }]; await m.refresh(); assert.equal(m.cardShort.get(), 'Dinner at six on Friday?'); phone.messages = []; await m.refresh(); assert.equal(at(), 'home')
-    m.nudgeTextSize(1); await m.loadTextSize(); assert.equal(m.cardFont.get(), 34); m.setTextSize(4)
+    m.setTextSize(99); assert.equal(m.cardFont.get(), 44); assert.equal(m.boxLines.get(), 2); assert.equal(m.homeLines.get(), 1); assert.equal(store.get('textSteps'), 10); m.nudgeTextSize(1); assert.equal(m.textSteps.get(), 10)
+    phone.messages = [{ key: 'k7', who: 'Ann', app: 'Messages', text: 'Dinner at six on Friday?', when: 11, gone: false }]; await m.refresh(); await popped('Dinner at six on Friday?'); assert.ok(scrolls.length > 0); m.collapse()
+    m.setTextSize(-9); assert.equal(m.cardFont.get(), 18); assert.equal(m.boxLines.get(), 5); assert.equal(m.homeLines.get(), 4); assert.equal(store.get('textSteps'), -3); await m.loadTextSize(); assert.equal(m.cardFont.get(), 18); m.setTextSize(0); assert.equal(m.cardFont.get(), 24); assert.equal(m.textLabel.get(), 'Text size: 24 (standard)')
+    phone.messages = [{ key: 'k8', who: 'Ann', app: 'Messages', text: 'Dinner at six on Friday?', when: 12, gone: false }]; await m.refresh(); await popped('Dinner at six on Friday?'); phone.messages = []; await m.refresh(); assert.equal(at(), 'home')
+    m.nudgeTextSize(1); await m.loadTextSize(); assert.equal(m.cardFont.get(), 26); m.setTextSize(0)
   }],
   ['a newer text replaces the card; one read on the phone takes it down; a call goes over it', async () => {
     const msg = (key: string, who: string, when: number) => ({ key, who, app: 'Messages', text: 'hey', when, gone: false })
@@ -174,12 +178,12 @@ const tests: Array<[string, () => Promise<void>]> = [
   }],
   ['another app: pops up with Close, once each, one at a time', async () => {
     phone.log.length = 0; phone.alerts = [{ id: 'a1', app: 'Claude', text: 'Your answer is ready' }, { id: 'a2', app: 'Mail', text: 'Invoice' }]; await m.refresh()
-    assert.equal(at(), 'alert'); assert.equal(h.moodNow(), 'speaking', 'the character tells it'); assert.equal(m.cardWho.get(), 'Claude'); assert.equal(m.cardShort.get(), 'Your answer is ready'); assert.equal(m.bellCount.get(), '')
+    assert.equal(at(), 'alert'); assert.equal(h.moodNow(), 'speaking', 'the character tells it'); assert.equal(m.cardWho.get(), 'Claude'); await popped('Your answer is ready'); assert.equal(m.bellCount.get(), '')
     m.press(); assert.equal(at(), 'home'); await m.refresh(); assert.equal(m.cardWho.get(), 'Mail'); m.press(); await wait(100); await m.refresh(); assert.equal(at(), 'home'); assert.deepEqual(phone.log.map(q => q.op + q.id), ['alertDonea1', 'alertDonea2'])
   }],
   ['another app: a long one scrolls and leaves by itself', async () => {
-    m.setScroll(1, false); scrolls.length = 0; phone.alerts = [{ id: 'a3', app: 'Claude', text: 'This one is long enough that it cannot fit in the box, so it has to glide upward until the last word can be read.' }]; await m.refresh()
-    await until('the end', () => scrolls.some(Number.isNaN)); await until('gone', () => at() === 'home', 14000); await wait(100); assert.equal(phone.alerts.length, 0); await m.refresh(); assert.equal(at(), 'home'); m.setScroll(8, false)
+    m.setScroll(pace(1), false); scrolls.length = 0; phone.alerts = [{ id: 'a3', app: 'Claude', text: 'This one is long enough that it cannot fit in the box, so it has to glide upward until the last word can be read.' }]; await m.refresh()
+    await until('the end', () => scrolls.some(Number.isNaN)); await until('gone', () => at() === 'home', 14000); await wait(100); assert.equal(phone.alerts.length, 0); await m.refresh(); assert.equal(at(), 'home'); m.setScroll(pace(8), false)
   }],
   ['another app: a text or a call goes first, then it comes back', async () => {
     phone.alerts = [{ id: 'a4', app: 'Claude', text: 'Done' }]; await m.refresh(); assert.equal(at(), 'alert')
@@ -280,16 +284,16 @@ const tests: Array<[string, () => Promise<void>]> = [
     await speak('text Sam'); m.press(); await until('answer', () => at() === 'answer'); await until('mic', () => at() === 'dictate'); await until('open', () => mic.open === 1); m.collapse()
   }],
   ['an answer: Done closes it, Ask more goes on, and nothing else is there', async () => {
-    m.setScroll(8, false); m.collapse(); m.reading.gapMs = 60000; m.press(); m.press(); phone.ask = { state: 'done', answer: 'It is 4.' }; await speak('two plus two'); m.press(); await until('answer', () => said('It is 4.')); m.press(); assert.equal(at(), 'answer', 'a second press right behind the first does not close it')
+    m.setScroll(pace(8), false); m.collapse(); m.reading.gapMs = 60000; m.press(); m.press(); phone.ask = { state: 'done', answer: 'It is 4.' }; await speak('two plus two'); m.press(); await until('answer', () => said('It is 4.')); m.press(); assert.equal(at(), 'answer', 'a second press right behind the first does not close it')
     assert.equal(m.rings.answer.length, 2); assert.equal(m.rings.answer[0].get(), m.GREEN); await wait(750); m.moveHighlight(1); assert.equal(m.rings.answer[1].get(), m.GREEN); m.press(); assert.equal(at(), 'dictate'); m.collapse(); m.press(); m.press(); await speak('again'); m.press(); await until('answer', () => said('It is 4.')); await wait(750); m.press(); assert.equal(at(), 'home'); m.reading.gapMs = 0
   }],
   ['an answer writes itself out at the scroll speed, and moves up once the box is full', async () => {
-    m.collapse(); m.setScroll(2, false); m.reading.hurry = 1; m.reading.gapMs = 1000; const A = 'The snow starts around noon and gets heavier by four, so leave early and take the highway instead of the back roads, which are plowed last. Bring the good shovel.'
+    m.collapse(); m.setScroll(pace(2), false); m.reading.hurry = 1; m.reading.gapMs = 1000; const A = 'The snow starts around noon and gets heavier by four, so leave early and take the highway instead of the back roads, which are plowed last. Bring the good shovel.'
     m.press(); m.press(); phone.ask = { state: 'done', answer: A }; await speak('snow'); scrolls.length = 0; const seen: Array<[number, number, number]> = []; m.press(); await until('first word', () => m.ansText.get() === 'The snow' || m.ansText.get() === 'The snow starts'); const t = Date.now(); m.orbTick(); assert.equal(h.moodNow(), 'speaking')
     await until('all of it', () => { const now = m.ansText.get(); const n = now.split(' ').length; if (at() === 'answer' && seen[seen.length - 1]?.[0] !== n) { assert.ok(`${A} Anything else?`.startsWith(now), now); seen.push([n, Date.now() - t, scrolls.length]) } return m.ansText.get() === `${A} Anything else?` })
-    const took = Date.now() - t; const due = `${A} Anything else?`.length / 25 * 1000; assert.ok(Math.abs(took - due) < due * 0.2, `${took} ms for ${due}`); assert.ok(seen.length > 20 && Math.max(...seen.slice(1).map((x, i) => x[0] - seen[i][0])) <= 4, 'a few words at a time')
-    const moved = seen.find(x => x[2] > 1)!; assert.ok(moved[0] >= 10 && moved[0] < 22, `moves from word ${moved[0]}`); const steps = scrolls.filter(x => !Number.isNaN(x)); assert.ok(steps.length > 15 && Math.max(...steps) < 9, 'in small steps')
-    assert.equal(at(), 'answer'); const end = Date.now(); await until('mic', () => at() === 'dictate', 3000); const gap = Date.now() - end; assert.ok(gap > 800 && gap < 1600, `${gap} ms`); m.collapse(); m.reading.hurry = 1000; m.reading.gapMs = 0; m.setScroll(8, false)
+    const took = Date.now() - t; assert.equal(m.scrollLabel.get(), 'Reading speed: 260 words a minute'); const due = `${A} Anything else?`.length / 6 / 260 * 60000; assert.ok(Math.abs(took - due) < due * 0.2, `${took} ms for ${due}`); assert.ok(seen.length > 20 && Math.max(...seen.slice(1).map((x, i) => x[0] - seen[i][0])) <= 4, 'a few words at a time')
+    const moved = seen.find(x => x[2] > 1)!; assert.ok(moved[0] >= 10 && moved[0] < 22, `moves from word ${moved[0]}`); const steps = scrolls.filter(x => !Number.isNaN(x)); assert.ok(steps.length > 15 && Math.max(...steps) < 13, 'in small steps')
+    assert.equal(at(), 'answer'); const end = Date.now(); await until('mic', () => at() === 'dictate', 3000); const gap = Date.now() - end; assert.ok(gap > 800 && gap < 1600, `${gap} ms`); m.collapse(); m.reading.hurry = 1000; m.reading.gapMs = 0; m.setScroll(pace(8), false)
   }],
   ['no voice control: back and forth, straight to directions, until "no, that is all"', async () => {
     m.collapse(); phone.trip = undefined; await m.refresh(); phone.log.length = 0; const asks = () => phone.log.filter(q => q.op === 'ask'); const reply = async (words: string) => { await until('mic', () => at() === 'dictate' && mic.open === 1); phone.heard = words }
@@ -441,7 +445,7 @@ const tests: Array<[string, () => Promise<void>]> = [
     phone.ask = { state: 'done', answer: '[not for me]' }; phone.heard = 'yeah so bring your big coat buddy'; mic.talk(900); await until('asked', () => asks() === 2, 4000); await until('back', () => said(A)); phone.heard = 'cancel'; await wait(400); mic.talk(500); await until('home', () => at() === 'home', 3000)
   }],
   ['voice: the mic is off while an answer is read from the lens, and the crown stops it', async () => {
-    m.collapse(); m.reading.gapMs = 1000; m.reading.hurry = 4; m.setScroll(8, false); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); phone.log.length = 0; const asks = () => phone.log.filter(q => q.op === 'ask').length; const A = 'It is 31 and sunny today, with a little snow tonight after nine.'
+    m.collapse(); m.reading.gapMs = 1000; m.reading.hurry = 4; m.setScroll(pace(8), false); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); phone.log.length = 0; const asks = () => phone.log.filter(q => q.op === 'ask').length; const A = 'It is 31 and sunny today, with a little snow tonight after nine.'
     // Also while it is thinking; a press then drops the question.
     phone.ask = { state: 'busy', answer: '' }; await wait(500); phone.heard = 'Hey Claude weather'; mic.talk(900); await until('thinking', () => at() === 'answer' && asks() === 1); await until('off', () => mic.open === 0, 1000); await wait(750); go(0); assert.equal(at(), 'home'); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0)
     phone.ask = { state: 'done', answer: A }; await wait(500); phone.heard = 'Hey Claude weather'; mic.talk(900); await until('writing', () => /^It is/.test(m.ansText.get())); await until('off', () => mic.open === 0, 1000); assert.match(m.ansTitle.get(), /mic off/); await until('answer', () => said(A)); const t = Date.now(); phone.heard = 'hey it says 31 and sunny what do you think'; mic.talk(1200)
@@ -512,7 +516,7 @@ const tests: Array<[string, () => Promise<void>]> = [
     h.setWho(1); h.nextMotion(); await wait(50); assert.equal(all().length, 0, 'pictures only'); h.nextMotion(); store.set('helperMotion', 'Smooth'); await h.loadHelper(); assert.match(h.motionLabel.get(), /light/, 'smooth is gone'); await until('one', () => all().length === 1); h.motionFails(all()[0], 'X'); h.showMood('listening'); assert.equal(h.stillOn.get(), 1); h.showMood(undefined); await h.loadHelper(); assert.equal(h.whoLabels[1].get(), '✓  Ghost'); m.demoHelper(); assert.equal(at(), 'answer'); m.orbTick(); assert.equal(h.moodNow(), 'happy'); m.collapse()
   }],
   ['conversation: the last question and answer stay above, and the new answer comes under them', async () => {
-    mic.auto = true; m.reading.gapMs = 60000; await voice.setVoice(false); m.setScroll(8, false); m.collapse(); m.press(); m.press(); phone.ask = { state: 'done', answer: 'It will be 34 and cloudy.' }; await speak('what is the weather tomorrow'); m.press(); await until('answer', () => said('It will be 34 and cloudy.'))
+    mic.auto = true; m.reading.gapMs = 60000; await voice.setVoice(false); m.setScroll(pace(8), false); m.collapse(); m.press(); m.press(); phone.ask = { state: 'done', answer: 'It will be 34 and cloudy.' }; await speak('what is the weather tomorrow'); m.press(); await until('answer', () => said('It will be 34 and cloudy.'))
     assert.equal(m.chatAsked.get(), 'what is the weather tomorrow'); assert.equal(m.chatWas.get(), ''); assert.equal(m.chatWasH.get(), 0); m.orbTick(); assert.equal(h.moodNow(), 'idle')
     const long = 'Yes. ' + 'Leave by half past three so you beat the snow and the worst of the traffic. '.repeat(4); phone.ask = { state: 'done', answer: long.trim() }; go(1); await until('listening', () => at() === 'dictate'); await wait(200); m.orbTick(); assert.equal(h.moodNow(), 'listening'); await speak('should I leave early'); m.press(); await until('answer', () => said(long.trim()))
     assert.equal(m.chatWas.get(), 'what is the weather tomorrow'); assert.equal(m.chatSaid.get(), 'It will be 34 and cloudy.'); assert.equal(m.chatAsked.get(), 'should I leave early'); assert.equal(m.chatWasH.get() + m.chatSaidH.get(), 54)
@@ -520,7 +524,23 @@ const tests: Array<[string, () => Promise<void>]> = [
     // A new conversation starts empty.
     m.press(); m.press(); phone.ask = { state: 'done', answer: 'Hi.' }; await speak('hello'); m.press(); await until('answer', () => said('Hi.')); assert.equal(m.chatWas.get(), ''); m.collapse(); m.orbTick(); assert.equal(h.moodNow(), undefined); m.reading.gapMs = 0
   }],
+  ['several things in one breath: lists together, the rest one by one, nothing dropped', async () => {
+    m.collapse(); const done = (id: string, name: string) => ({ kind: 'done', id, name, text: name }); phone.log.length = 0; phone.tasks = ['Haircut', 'Meat', 'Griddle', 'Rent'].map((title, i) => ({ id: `s${i}`, title, label: '', today: false })); await m.refresh()
+    m.press(); m.press(); phone.ask = { state: 'done', answer: 'Three', draft: { ...done('s0', 'Haircut'), more: [done('s1', 'Meat'), done('s2', 'Griddle')] } as never }; await speak('the haircut is done and so are the meat and the griddle'); m.press(); await until('offer', () => at() === 'offer')
+    assert.equal(m.confirmTitle.get(), 'Mark these 3 complete?'); assert.equal(m.confirmText.get(), 'Haircut\nMeat\nGriddle'); assert.ok(!phone.log.some(q => q.op === 'taskDone')); await wait(750); m.press(); await until('all', () => said('All 3 marked complete.')); assert.deepEqual(phone.log.filter(q => q.op === 'taskDone').map(q => q.id), ['s0', 's1', 's2']); m.collapse()
+    // Mixed: the lists first, in one; then each text on its own. Cancel skips only that one. What was not understood is said at the end.
+    phone.log.length = 0; m.press(); m.press(); phone.ask = { state: 'done', answer: 'Lots', draft: { kind: 'text', id: '7', name: 'Sam', text: 'On my way', note: 'Boat: I could not tell which task you meant.', more: [done('s3', 'Rent'), { kind: 'add', id: '', name: 'Milk', text: 'Milk (urgent)', due: '', urgent: true }, { kind: 'text', id: '8', name: 'Ann', text: 'Happy new year' }] } as never }
+    await speak('a lot'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmTitle.get(), 'Do all 2 of these?  (1 of 3)'); assert.equal(m.confirmText.get(), 'Done: Rent\nAdd: Milk (urgent)'); await wait(750); m.press(); await until('second', () => m.confirmTitle.get() === 'Text Sam?  (2 of 3)'); assert.ok(!phone.log.some(q => q.op === 'text')); await wait(750); go(2)
+    await until('third', () => m.confirmTitle.get() === 'Text Ann?  (3 of 3)'); await wait(750); m.press(); await until('over', () => said('Sent to Ann. Boat: I could not tell which task you meant.')); assert.deepEqual(phone.log.filter(q => q.op === 'text').map(q => q.text), ['Happy new year']); assert.ok(phone.log.some(q => q.op === 'taskAdd' && q.title === 'Milk')); m.collapse(); phone.tasks = []; await m.refresh()
+  }],
+  ['voice: a long request is heard to its end, pauses and all', async () => {
+    await voice.setVoice(true); await until('ear', () => mic.open === 1 && voice.micDot.get() > 0); await wait(500); phone.log.length = 0; phone.ask = { state: 'done', answer: 'Ok.' }; const asks = () => phone.log.filter(q => q.op === 'ask').length
+    phone.heard = 'Hey Claude my haircut is done we can remove that from my list and we can also remove picking up the meat'; const more = setInterval(() => { phone.heard += ' and more' }, 1500); mic.talk(23000); await wait(22500); clearInterval(more); assert.equal(asks(), 0, 'past twenty seconds and still listening'); assert.equal(at(), 'dictate'); await wait(500 + 1900); assert.equal(asks(), 0, 'a pause to think is not the end'); mic.talk(1500); await until('asked', () => asks() === 1, 6000); m.collapse(); await wait(500)
+    phone.heard = 'Hey Claude what is the capital of France'; const t = Date.now(); mic.talk(900); await until('asked', () => asks() === 2, 4000); assert.ok(Date.now() - t < 3300, `a short question is not kept waiting: ${Date.now() - t}`); // Noise that just goes on is not talking.
+    m.collapse(); await wait(900); voice.pace.noWordsMs = 2500; phone.heard = 'Hey Claude how far is the moon'; mic.talk(20000); await until('asked anyway', () => asks() === 3, 7000); voice.pace.noWordsMs = 8000; await voice.setVoice(false); mic.loudUntil = 0; m.collapse()
+  }],
   ['crash log: says how the last run ended, and holds nothing private', async () => {
+    await wait(1200)
     assert.equal(box.VERSION, JSON.parse(fs.readFileSync('manifest.json', 'utf8')).version.split('+')[0])
     const now = () => JSON.parse(String(store.get('box'))) as any; await wait(400); const all = JSON.stringify(now()); assert.ok(now().steps.length > 20 && now().steps.length <= 60); assert.match(all, /screen: home/); assert.match(all, /mic on: voice control|mic on: dictation/); assert.match(now().now, /^screen home, directions off, phone app linked, crown \d+ turns and \d+ presses, last turn \d+ s ago, voice control off, its mic closed$/)
     for (const word of ['Ann', 'Sam', 'Menards', 'Oak', 'dentist', 'weather', 'Springfield', 'Jarvis', KEY]) assert.ok(!all.toLowerCase().includes(word.toLowerCase()), word)

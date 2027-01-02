@@ -300,7 +300,7 @@ let waitUntil = 0
 let fails = 0
 let blocked = ''                            // why it cannot work on this phone, until it is switched on again
 let chain: Promise<void> = Promise.resolve()
-export const pace = { checkMs: 300, retryMs: 3000, giveUpMs: 5000, waitMs: 7000 }
+export const pace = { checkMs: 300, retryMs: 3000, giveUpMs: 5000, waitMs: 7000, noWordsMs: 8000 }
 
 function dot(v: number): void { if (micDot.get() !== v) micDot.set(v) }
 function dim(): void { dot(on && close ? 0.45 : 0) }
@@ -399,6 +399,7 @@ interface Take {
   mine: boolean           // meant for this app
   rest: string            // what follows the wake words, so far
   over: boolean
+  newest: number          // when the last new word came in
   cut?: boolean           // only the end of it is being listened to
 }
 let cur: Take | undefined
@@ -442,6 +443,7 @@ export function isEcho(text: string, at: number): boolean {
 
 function changed(t: Take): void {
   if (t.over || !on || deaf()) return
+  t.newest = Date.now()
   if (lesson) return
   if (isEcho(t.words.text(), t.s.at)) { if (spoken.talk().on) spoken.talkWords(''); return }
   if (t.mine || spoken.talk().on || afterWake(t.words.text()) !== undefined) hush()        // talking over it stops it
@@ -462,6 +464,8 @@ const KEEP_BYTES = 16000 * 2 * 1.6          // the last 1.6 seconds: enough for 
 const OPEN_END = /(?:^| )(?:and|or|but|so|to|the|a|an|my|for|with|at|on|in|of|from|that|is|are|if|because|about|um|uh|like|then|her|his|our|your)$/
 const MORE_LIKELY = /^(call|text|message|reply|respond|answer|tell|today|tomorrow|tasks?|texts?|yes|no|add|what|open|show)$/
 
+const DICTATES = /\b(?:text|tell|message|reply|say|send|remind|remove|delete|also|list|tasks?|calendar)\b/
+
 /** A whole command already: nothing to gain by waiting for more. */
 function ready(t: Take): boolean {
   const text = t.words.text()
@@ -479,6 +483,9 @@ function pauseFor(t: Take | undefined): number {
   if (t.mine && !words) return 600                        // just the wake words: the screen is up and waiting
   if (ready(t)) return MORE_LIKELY.test(words) ? 800 : 450
   if (OPEN_END.test(words)) return 2000                   // "remind me to…": they are not done
+  // A long request or a text is made up while it is being said: the longer it gets, the more time there is to think.
+  const n = words.split(' ').length
+  if ((t.mine || spoken.talk().on) && (n >= 12 || (n >= 6 && DICTATES.test(words)))) return n >= 30 ? 3200 : 2400
   return spoken.talk().on ? 1200 : t.mine ? 1000 : t.from === 'home' ? 600 : QUIET_MS
 }
 
@@ -491,7 +498,7 @@ function wait(): void {
 function begin(s: Speech): void {
   if (patience) clearTimeout(patience)
   const follow = spoken.listening()
-  const t: Take = { s, words: liveWords(wakeName(), () => changed(t)), from: screen(), follow, mine: follow, rest: '', over: false }
+  const t: Take = { s, words: liveWords(wakeName(), () => changed(t)), from: screen(), follow, mine: follow, rest: '', over: false, newest: Date.now() }
   cur = t
   t.words.push(s.sound())
   s.more = t.words.push
@@ -583,6 +590,9 @@ async function open(): Promise<void> {
     const shutter = await openEar({
       began: s => { dot(1); spoken.stay(); begin(s) },
       pauseMs: () => pauseFor(cur),
+      // Other people's talk is dropped and begun afresh now and then. What is meant for us may take its time.
+      // When there is sound but no new words come, it is only noise.
+      longestMs: () => cur && (cur.mine || spoken.talk().on) ? (Date.now() - cur.newest > pace.noWordsMs ? 0 : 300000) : 20000,
       going: () => undefined,
       ended: () => { dim(); if (cur) finish(cur) },
       taken: () => { close = undefined; if (cur) letGo(cur); dim() },

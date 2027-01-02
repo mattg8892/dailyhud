@@ -1,13 +1,13 @@
 import { Column, Dimension, ForEach, Image, Lottie, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
-  BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansText, ansTitle, bellCount, bellOn, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmScroller, confirmText, confirmTitle, offerScroller,
-  confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbScale, ring1, ring2, ring3, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
+  BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansText, ansTitle, bellCount, bellOn, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardScroller, cardText, cardWho, confirmScroller, confirmText, confirmTitle, offerScroller,
+  confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbScale, ring1, ring2, ring3, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
 import { counts, dashDate, dashStyleNow, dashTime, dashTitle, pvBody, pvHead, pvLine1, pvLine2, pvText, pvWho, strips, tones } from './model'
 import { noteKey, realTurn } from './crown'
 import { hint, hintOn, pressed } from './model'
-import { CHAT_HOME, WIDTHS, chatBody, chatFont, chatHead, chatSmall, frameOn, markOn, room, shows } from './model'
+import { CHAT_HOME, WIDTHS, chatBody, boxLines, chatTail, homeLines, chatHead, chatSmall, frameOn, markOn, room, shows } from './model'
 import { micDot } from './voice'
 import { readTone, CHAT, chatAsked, chatAskedH, chatSaid, chatSaidH, chatWas, chatWasH } from './model'
 import { helperOn, motionFails, motionReady, motions, orbShown, stillOn, stillPic, type Motion } from './helper'
@@ -60,14 +60,14 @@ const UNDER = { width: 376, height: 30 }
 
 // Words in the box that can be moved up by the app. The box never takes the glasses' own focus, so the crown
 // keeps moving the highlight between buttons.
-function BoxReader(text: State<string>, controller: ScrollController, fontSize: number | State<number> = 24): UI {
+function BoxReader(text: State<string>, controller: ScrollController): UI {
   return Scroll({ axis: 'vertical', controller }, [
-    Text({ str: text }).style({ width: 354, fontSize, textColor: readTone }),
+    Text({ str: text }).style({ width: 354, fontSize: cardFont, textColor: readTone }),
   ]).style({ width: 354, height: CHAT.view, focusable: false })
 }
 
-function BoxText(str: State<string>, fontSize: number, maxLines: number): UI {
-  return Text({ str, maxLines }).style({ width: 354, height: CHAT.view, fontSize, textColor: readTone })
+function BoxText(str: State<string>): UI {
+  return Text({ str, maxLines: boxLines }).style({ width: 354, height: CHAT.view, fontSize: cardFont, textColor: readTone })
 }
 
 // The orb: three ring layers of one picture. Live, the whole thing swells and each ring brightens
@@ -152,17 +152,18 @@ function Home(): UI {
 }
 
 // Whatever comes in, the character says it: who it is from on top, the words in a speech bubble that flashes, and
-// what to do about it. The words have two faces, and only one ever holds them: a short text stands still in the
-// middle, a long one is in an area the app moves. Only the outline flashes, so they can be read from the start.
+// what to do about it. The empty bubble flashes first, then the words are written into it.
 function Bubble(from: State<string>, controller: ScrollController, under: () => UI): UI {
   return Column({ align: 'end' }, [
     Text({ str: from, maxLines: 1 }).style({ width: 508, height: 30, padding: { left: 0, top: 0, right: 22, bottom: 0 }, fontSize: 26, textColor: GREEN }),
     Stack({}, [
       Image({ res: '@bubble.svg' }).style({ width: 390, height: 142, opacity: cardFrame }),
       Stack({}, [
-        Text({ str: cardShort, maxLines: cardLines, align: 'center', gravity: 'center' }).style({ width: 348, height: 126, fontSize: cardFont, textColor: readTone }),
         Scroll({ axis: 'vertical', controller }, [
-          Text({ str: cardLong, align: 'center', gravity: 'topCenter' }).style({ width: 348, fontSize: cardFont, textColor: readTone }),
+          Column({}, [
+            Text({ str: cardText }).style({ width: 348, fontSize: cardFont, textColor: readTone }),
+            Stack({}, []).style({ width: 10, height: chatTail }),
+          ]).style({ width: 348 }),
         ]).style({ width: 348, height: 126, focusable: false }),
       ]).style({ width: 390, height: 142, padding: { left: 27, top: 8, right: 15, bottom: 8 } }),
     ]).style({ width: 390, height: 144 }),
@@ -386,7 +387,7 @@ function ChatHome(): UI {
     ]).style({ width: 508, height: 30 }),
     Column({ align: 'center' }, [
       Text({ str: chatHead, maxLines: 1 }).style({ width: 354, height: 29, padding: { left: 0, top: 4, right: 0, bottom: 0 }, fontSize: 18, textColor: DIM }),
-      Text({ str: chatBody, maxLines: 4 }).style({ width: 354, height: 109, fontSize: 21, textColor: readTone }),
+      Text({ str: chatBody, maxLines: homeLines }).style({ width: 354, height: 109, fontSize: cardFont, textColor: readTone }),
     ]).style({ width: 376, height: 144 }),
     Row({ align: 'center', justify: 'center' }, [
       Key('dash', 3, 'Talk'),
@@ -408,7 +409,7 @@ function Dash(): UI {
 
 // One task at a time. Next is the main button, so a stray press never marks one done.
 function Tasks(): UI {
-  return Framed(taskTitle, () => BoxText(taskText, 26, 4), () => Row({ align: 'center', justify: 'center' }, [
+  return Framed(taskTitle, () => BoxText(taskText), () => Row({ align: 'center', justify: 'center' }, [
     Opt('tasks', 0, 'Next'),
     Opt('tasks', 2, 'Done'),
     Opt('tasks', 1, 'New'),
@@ -418,7 +419,7 @@ function Tasks(): UI {
 
 // Quick contacts, one at a time. Next is the main button; turn the crown for Text or Call.
 function People(): UI {
-  return Framed(peopleTitle, () => BoxText(peopleText, 28, 3), () => Row({ align: 'center', justify: 'center' }, [
+  return Framed(peopleTitle, () => BoxText(peopleText), () => Row({ align: 'center', justify: 'center' }, [
     Opt('people', 1, 'Text'),
     Opt('people', 0, 'Next'),
     Opt('people', 2, 'Call'),
@@ -427,7 +428,7 @@ function People(): UI {
 }
 
 function Calendar(): UI {
-  return Framed(calTitle, () => BoxText(calText, 20, 5), () => Row({ align: 'center', justify: 'center' }, [
+  return Framed(calTitle, () => BoxText(calText), () => Row({ align: 'center', justify: 'center' }, [
     Opt('calendar', 0, 'More'),
     Opt('calendar', 1, 'Back'),
   ]).style(UNDER))
@@ -435,7 +436,7 @@ function Calendar(): UI {
 
 // A ringing call. Ignore is the main button: it only clears this screen, the phone keeps ringing.
 function Call(): UI {
-  return Framed('Incoming call', () => BoxText(callWho, 32, 3), () => Row({ align: 'center', justify: 'center' }, [
+  return Framed('Incoming call', () => BoxText(callWho), () => Row({ align: 'center', justify: 'center' }, [
     Key('call', 0, 'Ignore'),
     Key('call', 1, 'Answer'),
     Key('call', 2, 'Decline'),
@@ -443,7 +444,7 @@ function Call(): UI {
 }
 
 function Inbox(): UI {
-  return Framed(inboxTitle, () => BoxReader(inboxText, inboxScroller, inboxFont), () => Row({ align: 'center', justify: 'center' }, [
+  return Framed(inboxTitle, () => BoxReader(inboxText, inboxScroller), () => Row({ align: 'center', justify: 'center' }, [
     Opt('inbox', 0, 'Reply'),
     Opt('inbox', 1, 'Quick'),
     Opt('inbox', 2, nextLabel),
@@ -454,7 +455,7 @@ function Inbox(): UI {
 }
 
 function QuickReply(): UI {
-  return Framed(replyTitle, () => BoxText(replyText, 26, 4), () => Row({ align: 'center', justify: 'center' }, [
+  return Framed(replyTitle, () => BoxText(replyText), () => Row({ align: 'center', justify: 'center' }, [
     Key('reply', 0, 'Use this'),
     Key('reply', 1, 'Next'),
     Key('reply', 2, 'Back'),
@@ -476,8 +477,8 @@ function ChatBox(): UI {
       Text({ str: chatWas, maxLines: 2, align: 'end' }).style({ width: 354, height: chatWasH, fontSize: chatSmall, textColor: DIM }),
       Text({ str: chatSaid, maxLines: 3 }).style({ width: 354, height: chatSaidH, fontSize: chatSmall, textColor: DIM }),
       Text({ str: chatAsked, maxLines: 2, align: 'end' }).style({ width: 354, height: chatAskedH, fontSize: chatSmall, textColor: DIM }),
-      Text({ str: ansText }).style({ width: 354, fontSize: chatFont, textColor: readTone }),
-      Space(CHAT.tail),
+      Text({ str: ansText }).style({ width: 354, fontSize: cardFont, textColor: readTone }),
+      Stack({}, []).style({ width: 10, height: chatTail }),
     ]).style({ width: 354 }),
   ]).style({ width: 354, height: CHAT.view, focusable: false })
 }

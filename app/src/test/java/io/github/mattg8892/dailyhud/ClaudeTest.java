@@ -342,4 +342,47 @@ public class ClaudeTest {
         assertEquals("claude-sonnet-5-6", f.sent.get(1).getString("model"));
         assertEquals("low", f.sent.get(1).getJSONObject("output_config").getString("effort"));
     }
+
+    private static JSONObject use(String name, String title, String more) throws Exception {
+        return new JSONObject().put("type", "tool_use").put("id", name + title).put("name", name).put("input", new JSONObject(more).put("title", title));
+    }
+    private static JSONObject several(JSONObject... calls) throws Exception {
+        JSONArray c = new JSONArray();
+        for (JSONObject x : calls) c.put(x);
+        List<Tasks.Row> rows = new ArrayList<>(tasks());
+        for (String s : new String[] {"Haircut", "Pick up the meat from Hometown", "Get the electric griddle"}) { Tasks.Row r = new Tasks.Row(); r.id = "id-" + s; r.title = s; r.due = ""; r.label = ""; rows.add(r); }
+        return Claude.ask(new Fake().say(200, new JSONObject().put("stop_reason", "tool_use").put("content", c).toString()), at("x"), rows);
+    }
+
+    @Test public void everythingAskedForInOneBreathIsOffered() throws Exception {
+        JSONObject out = several(use("mark_done", "Haircut", "{}"), use("mark_done", "Pick up the meat from Hometown", "{}"), use("mark_done", "Get the electric griddle", "{}"));
+        JSONArray a = out.getJSONArray("actions");
+        assertEquals(3, a.length());
+        assertEquals("done id-Haircut", out.getJSONObject("action").getString("kind") + " " + out.getJSONObject("action").getString("id"));
+        assertEquals("id-Get the electric griddle", a.getJSONObject(2).getString("id"));
+        assertTrue(out.getString("answer").contains("Hometown"));
+        // One that cannot be made out is said, and the others still come. The same thing twice is once.
+        out = several(use("mark_done", "Haircut", "{}"), use("mark_done", "Haircut", "{}"), use("mark_done", "Wash the boat", "{}"), use("add_task", "Milk", "{}"));
+        assertEquals(2, out.getJSONArray("actions").length());
+        assertTrue(out.getString("note"), out.getString("note").startsWith("Wash the boat: "));
+    }
+
+    @Test public void twoEventsAndATaskStayThree() throws Exception {
+        JSONObject out = several(use("add_event", "Dentist", "{\"start\":\"2027-01-02T15:00\"}"), use("add_event", "Dinner", "{\"start\":\"2027-01-02T18:00\"}"), use("add_task", "Milk", "{}"), use("add_task", "Dinner", "{}"));
+        JSONArray a = out.getJSONArray("actions");
+        assertEquals(3, a.length());
+        assertFalse(a.getJSONObject(0).getBoolean("both"));
+        assertTrue("the same thing on both", a.getJSONObject(1).getBoolean("both"));
+        assertEquals("add", a.getJSONObject(2).getString("kind"));
+    }
+
+    @Test public void aLongTextArrivesWhole() throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 300; i++) sb.append("word").append(i).append(' ');
+        String longOne = sb.toString().trim();
+        Fake f = new Fake().say(200, use("send_text", new JSONObject().put("to", "Sam").put("message", longOne)));
+        JSONObject out = Claude.ask(f, at("text Sam " + longOne), tasks());
+        assertEquals(longOne, out.getJSONObject("action").getString("message"));
+        assertTrue(f.sent.get(0).getJSONArray("messages").toString().contains("word299"));
+    }
 }

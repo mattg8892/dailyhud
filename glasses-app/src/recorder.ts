@@ -197,7 +197,7 @@ export async function startRecording(opened: () => void, note: (line: string) =>
     }
     const rms = n ? Math.sqrt(sum / n) : 0
     const now = Date.now()
-    floor = floor === 0 ? rms : Math.min(rms, floor * 1.03 + 1)   // drifts up slowly, drops at once
+    floor = floor === 0 ? rms : Math.min(rms, voiced ? floor * 1.005 + 0.2 : floor * 1.03 + 1)   // drifts up slowly (hardly, once there is speech), drops at once
     if (rms > Math.max(floor * 3, 260)) {
       voiced = true
       lastVoice = now
@@ -257,7 +257,7 @@ export async function startRecording(opened: () => void, note: (line: string) =>
         if (now.state === 'done') { note(`transcribed: ${now.detail}`); return { text: now.text, rough: false } }
         if (now.state === 'error') { note(`transcription failed: ${now.detail}`); throw new Error(now.detail || 'The phone could not transcribe it.') }
         if (now.state === 'idle') throw new Error('The phone app lost the recording.')
-        if (Date.now() - began > 55000) throw new Error('The phone took too long to transcribe it.')
+        if (Date.now() - began > Math.max(55000, nextOffset / 16)) throw new Error('The phone took too long to transcribe it.')
       }
     },
   }
@@ -289,6 +289,8 @@ export interface EarEvents {
   lost(why: string): void
   /** How long a pause may be before what was said counts as finished. */
   pauseMs(): number
+  /** How long one stretch of talking may be. */
+  longestMs(): number
   /** A recording took the mic: the ear is closed. */
   taken(): void
 }
@@ -296,7 +298,6 @@ export interface EarEvents {
 const BEFORE_MS = 600              // kept from before the first loud sound, so a soft "hey" is not cut off
 const GOING_MS = 2600
 export const QUIET_MS = 750        // this much quiet ends a command
-const LONGEST_MS = 20000
 const LEAST_MS = 160               // a click or a cough is shorter than this
 
 /** Opens the ear. Returns a way to close it, which waits until the mic is free for something else. */
@@ -345,7 +346,9 @@ export async function openEar(on: EarEvents): Promise<(now?: boolean) => Promise
     }
     const rms = Math.sqrt(sum / n)
     const ms = n / 16
-    floor = floor === 0 ? rms : Math.min(rms, floor * (1 + 0.0015 * ms / 2) + ms / 20)
+    // What counts as quiet drifts up, to get used to noise. Hardly at all while someone speaks, though: in a long
+    // stretch the softer words would come to count as silence, and the speaker would be cut off.
+    floor = floor === 0 ? rms : Math.min(rms, kept ? floor * (1 + 0.00005 * ms) + ms / 400 : floor * (1 + 0.0015 * ms / 2) + ms / 20)
     const isLoud = rms > Math.max(floor * 2.5, 200)
     if (!kept) {
       if (!isLoud) {
@@ -371,7 +374,7 @@ export async function openEar(on: EarEvents): Promise<(now?: boolean) => Promise
     if (!told && loud >= LEAST_MS) { told = true; on.began(speech!) }
     const was = length - ms
     if (told && was < GOING_MS && length >= GOING_MS) on.going(speech!)
-    if (quiet >= on.pauseMs() || length >= LONGEST_MS) end()
+    if (quiet >= on.pauseMs() || length >= on.longestMs()) end()
   }
 
   const close = async (now = true): Promise<void> => {
@@ -478,6 +481,6 @@ export async function wordsIn(sound: Uint8Array, expect: string): Promise<string
       if (/not on this phone|not installed|Allow microphone|no speech recognizer|Android 13/.test(now.detail)) throw new Error(now.detail)
       return ''
     }
-    if (Date.now() - began > 20000) return ''
+    if (Date.now() - began > Math.max(20000, sound.length / 32)) return ''
   }
 }

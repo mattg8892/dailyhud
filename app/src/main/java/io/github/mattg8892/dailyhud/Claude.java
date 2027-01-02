@@ -132,7 +132,7 @@ final class Claude {
         final String model = given.optBoolean("fast", false) ? FAST_MODEL : ASK_MODEL;
         final Partial partial = show == null ? null : text -> { String t = showable(text); if (!t.isEmpty()) show.soFar(t); };
         if (!api.ready()) return no(NO_KEY);
-        String question = cut(given.optString("question", "").trim(), 1000);
+        String question = cut(given.optString("question", "").trim(), 6000);
         if (question.isEmpty()) return no("Empty question");
 
         JSONArray history = history(given.optJSONArray("history"));
@@ -226,24 +226,32 @@ final class Claude {
                     if (p != null && "tool_use".equals(p.optString("type"))) calls.add(p);
                 }
                 // These go straight back to the glasses to be approved with a press. Nothing happens here.
-                // An event and a task for the same thing arrive as two calls: that is one offer, for both.
-                boolean event = false;
-                boolean task = false;
-                for (JSONObject c : calls) {
-                    event |= "add_event".equals(c.optString("name"));
-                    task |= "add_task".equals(c.optString("name"));
-                }
                 // Lights are not offered but done, all of them, by the phone. Anything else asked along with them is still offered.
                 JSONArray lit = new JSONArray();
                 for (JSONObject c : calls) if (lights != null && "set_lights".equals(c.optString("name")) && c.optJSONObject("input") != null) lit.put(c.getJSONObject("input"));
-                for (JSONObject c : calls) {
-                    if (event && task) {
-                        if (!"add_event".equals(c.optString("name"))) continue;
-                        if (c.optJSONObject("input") != null) c.getJSONObject("input").put("also_task", true);
-                    }
+                // Everything asked for is offered, in the order it was asked. What could not be made out is said as well.
+                JSONArray actions = new JSONArray();
+                List<String> offered = new ArrayList<>();
+                List<String> notes = new ArrayList<>();
+                for (JSONObject c : once(calls)) {
+                    if (actions.length() >= MOST_ACTIONS) break;
                     JSONObject offer = offer(c, tasks, clock, canEvent);
-                    if (offer != null) return lit.length() > 0 ? offer.put("lights", lit) : offer;
+                    if (offer == null) continue;
+                    JSONObject action = offer.optJSONObject("action");
+                    if (action == null) {
+                        String title = c.optJSONObject("input") == null ? "" : cut(flat(c.getJSONObject("input").optString("title", "")), 60);
+                        notes.add(calls.size() > 1 && !title.isEmpty() ? title + ": " + offer.optString("answer") : offer.optString("answer"));
+                        continue;
+                    }
+                    actions.put(action.put("answer", offer.optString("answer")));
+                    offered.add(offer.optString("answer"));
                 }
+                if (actions.length() > 0) {
+                    JSONObject all = yes(String.join("; ", offered)).put("action", actions.getJSONObject(0)).put("actions", actions);
+                    if (!notes.isEmpty()) all.put("note", String.join(" ", notes));
+                    return lit.length() > 0 ? all.put("lights", lit) : all;
+                }
+                if (!notes.isEmpty()) return lit.length() > 0 ? yes(String.join(" ", notes)).put("lights", lit) : yes(String.join(" ", notes));
                 if (lit.length() > 0) return yes("Lights").put("lights", lit);
                 // Any other tool call is unexpected: answer in words instead.
                 JSONArray results = new JSONArray();
@@ -262,12 +270,34 @@ final class Claude {
         }
     }
 
+    private static final int MOST_ACTIONS = 12;
+
+    /** An event and a task for the same thing arrive as two calls: that is one offer, for both. The same call twice is one too. */
+    private static List<JSONObject> once(List<JSONObject> calls) throws JSONException {
+        List<JSONObject> out = new ArrayList<>();
+        for (JSONObject c : calls) {
+            boolean with = false;
+            String title = title(c);
+            for (JSONObject e : calls) {
+                if (e == c || title.isEmpty() || !"add_task".equals(c.optString("name")) || !"add_event".equals(e.optString("name"))) continue;
+                String other = title(e);
+                if (other.isEmpty() || !other.contains(title) && !title.contains(other)) continue;
+                e.getJSONObject("input").put("also_task", true);
+                with = true;
+            }
+            for (JSONObject e : out) with |= e.optString("name").equals(c.optString("name")) && String.valueOf(e.optJSONObject("input")).equals(String.valueOf(c.optJSONObject("input")));
+            if (!with) out.add(c);
+        }
+        return out;
+    }
+    private static String title(JSONObject call) { JSONObject in = call.optJSONObject("input"); return in == null ? "" : flat(in.optString("title", "")).toLowerCase(Locale.US); }
+
     /** What the glasses should offer for a tool call, or null when it is not one of ours. */
     private static JSONObject offer(JSONObject call, List<Tasks.Row> tasks, LocalDateTime now, boolean canEvent) throws JSONException {
         JSONObject input = call.optJSONObject("input");
         if (input == null) input = new JSONObject();
         String to = cut(input.optString("to", "").trim(), 60);
-        String message = cut(input.optString("message", "").trim(), 600);
+        String message = cut(input.optString("message", "").trim(), 3000);
         String title = cut(input.optString("title", "").trim(), 300);
         switch (call.optString("name")) {
             case "send_text":
@@ -396,6 +426,7 @@ final class Claude {
                         + " If they only say what kind of place they need to go to, such as a grocery store, ask which one first, unless they want the nearest or any will do. Once they name it, call navigate with its name and every street and town they gave.",
                 "Texts, replies, calls, events and every change to a task are only offered to them: they confirm each with a press, so never say it has been sent, added, changed or done.",
                 "Never ask in words whether to go ahead with something you have a tool for, such as ending directions: call the tool, and the glasses ask. Words like and navigation are a mishearing of end navigation.",
+                "They often ask for several things in one breath. Call a tool for every single one of them, all in this same reply, such as mark_done three times for three tasks that are done: the glasses show them together. If they then change or drop one of them, call the tools again for all that are still wanted.",
                 "To offer anything, call its tool every time, even right after a similar one. Notes in [brackets] in your earlier turns are the app's record of what a tool showed them; never write one yourself.",
                 "When they ask to text or reply to someone and have not said what to say, ask only: What do you want to say? When you need anything else from them, ask one short question.",
                 web ? "You can search the web with web_search. Use it when the answer depends on current or specific facts you are not sure of (news, scores, prices, hours, weather elsewhere); do not search for things you already know. Give the answer only: no links, no source names unless they ask."
@@ -441,7 +472,7 @@ final class Claude {
         for (int i = Math.max(0, given.length() - 20); i < given.length(); i++) {
             JSONObject h = given.optJSONObject(i);
             String role = h == null ? "" : h.optString("role");
-            String content = h == null ? "" : cut(h.optString("content", ""), 2000);
+            String content = h == null ? "" : cut(h.optString("content", ""), 6000);
             if (!role.equals(out.length() % 2 == 0 ? "user" : "assistant") || content.isEmpty()) return new JSONArray();
             out.put(new JSONObject().put("role", role).put("content", content));
         }
@@ -457,7 +488,7 @@ final class Claude {
      * answered, added or left out. If anything looks off, the words go back exactly as they came.
      */
     static JSONObject tidy(Api api, String text, JSONArray people) throws JSONException {
-        String said = cut(flat(text == null ? "" : text), 2000);
+        String said = cut(flat(text == null ? "" : text), 6000);
         if (said.isEmpty() || !api.ready()) return asHeard(said, "no Claude key");
         List<String> names = lines(people, 15, 40);
         String system = "You clean up raw speech-to-text output. The user message is a transcript of something a person dictated into smart glasses. Return the same words, tidied, and nothing else.\n"

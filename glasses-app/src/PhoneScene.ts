@@ -166,10 +166,10 @@ export class PhoneScene extends UIScene {
         Space(8),
         Action('Show the scroll test on the glasses', 'secondary', () => scrollTest()),
         Space(6),
-        Text({ str: 'Also how fast Claude\'s answers write themselves out. Slide left for faster, right for slower. All the way left turns it off. A change restarts whatever long text is on the glasses from the top.' })
+        Text({ str: 'How fast answers and pop-ups write themselves out, and how fast long texts scroll. It stays the same at every text size. Slide right for faster, left for slower. All the way left turns it off. A change restarts whatever long text is on the glasses from the top.' })
           .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
-        Text({ str: 'Text messages on the glasses' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
+        Text({ str: 'Text on the glasses' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
         Space(6),
         Text({ str: textLabel }).style({ width: FULL, fontSize: 15 }),
         Space(6),
@@ -183,7 +183,7 @@ export class PhoneScene extends UIScene {
             .onClick(() => nudgeTextSize(1)),
         ]).style({ width: FULL }),
         Space(4),
-        Text({ str: 'Sets the size of new-text pop-ups and of the Texts screen. Bigger letters show fewer lines at once, and longer texts scroll. Below 22, Claude\'s answers get smaller too.' })
+        Text({ str: 'Sets the size of everything you read on the glasses: pop-ups, texts, answers, tasks, events and the home screen. Titles and buttons stay as they are. Bigger letters show fewer lines at once, and longer texts scroll.' })
           .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(8),
         Button({ label: toneLabel }).design({ kind: 'secondary' }).style({ width: FULL, height: 48, borderRadius: 12 }).onClick(() => toggleTone()),

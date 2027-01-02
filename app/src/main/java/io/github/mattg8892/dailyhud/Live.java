@@ -30,7 +30,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 final class Live {
 
     private static final int RATE = 16000;
-    private static final int MOST = RATE * 2 * 130;
+    private static final int MOST = RATE * 2 * 320;
     private static final int TRIES = 4;
     private static final byte[] OVER = new byte[0];
     private static final Handler main = new Handler(Looper.getMainLooper());

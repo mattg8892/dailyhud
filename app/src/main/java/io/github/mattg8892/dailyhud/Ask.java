@@ -148,57 +148,29 @@ final class Ask {
                     }
                 }
                 JSONObject act = ok ? out.optJSONObject("action") : null;
-                if (act != null && "event".equals(act.optString("kind"))) CalendarAdd.note(app, act.optString("say").replace('\n', ' ') + ": shown on the glasses, waiting for a yes.");
+                JSONArray noted = ok ? out.optJSONArray("actions") : null;
+                for (int i = 0; noted != null && i < noted.length(); i++) if ("event".equals(noted.getJSONObject(i).optString("kind"))) CalendarAdd.note(app, noted.getJSONObject(i).optString("say").replace('\n', ' ') + ": shown on the glasses, waiting for a yes.");
                 if (act != null) {
                     // Claude only names a person or a task. The match to the real thing happens
                     // here, and nothing is sent, called or changed until a press on the glasses.
-                    String kind = act.optString("kind", "");
-                    String to = act.optString("to", "").trim();
-                    String message = act.optString("message", "").trim();
-                    if ("text".equals(kind) || "call".equals(kind)) {
-                        People.Person p = People.byName(app, to);
-                        if (p == null) text = "I could not match \"" + to + "\" to one of your quick contacts.";
-                        else if ("text".equals(kind) && message.isEmpty()) text = "I did not catch what to say to " + p.name + ".";
-                        else if ("text".equals(kind)) {
-                            drafted = new JSONObject().put("kind", "text").put("id", p.id).put("name", p.name).put("text", message);
-                            text = "Draft to " + p.name + ": " + message;
-                        } else {
-                            drafted = new JSONObject().put("kind", "call").put("id", p.id).put("name", p.name).put("text", "");
-                            text = "Call " + p.name + "?";
-                        }
-                    } else if ("reply".equals(kind)) {
-                        MsgStore.Entry match = null;
-                        int matches = 0;
-                        String want = to.toLowerCase(Locale.US);
-                        for (MsgStore.Entry e : waiting) {
-                            if (e.gone || e.who == null) continue;
-                            String who = e.who.toLowerCase(Locale.US);
-                            if (who.equals(want)) { match = e; matches = 1; break; }
-                            if (!want.isEmpty() && (who.contains(want) || want.contains(who))) { match = e; matches++; }
-                        }
-                        if (matches != 1) text = "I could not match \"" + to + "\" to a text that is waiting.";
-                        else if (message.isEmpty()) text = "I did not catch what to say to " + match.who + ".";
-                        else {
-                            drafted = new JSONObject().put("kind", "reply").put("id", match.key).put("name", match.who).put("text", message);
-                            text = "Reply to " + match.who + ": " + message;
-                        }
-                    } else if ("add".equals(kind) && !to.isEmpty()) {
-                        drafted = new JSONObject().put("kind", "add").put("id", "").put("name", to).put("text", act.optString("say", to))
-                                .put("due", act.optString("due", "")).put("urgent", act.optBoolean("urgent"));
-                    } else if ("go".equals(kind)) {
-                        drafted = new JSONObject().put("kind", "go").put("id", "").put("name", to).put("text", to);
-                    } else if ("stop".equals(kind)) {
-                        drafted = new JSONObject().put("kind", "stop").put("id", "").put("name", Trip.to()).put("text", "");
-                    } else if ("done".equals(kind) && !act.optString("id", "").isEmpty()) {
-                        drafted = new JSONObject().put("kind", "done").put("id", act.optString("id")).put("name", to).put("text", to);
-                    } else if ("change".equals(kind)) {
-                        drafted = new JSONObject().put("kind", "change").put("id", act.optString("id")).put("name", to).put("text", act.optString("say", to))
-                                .put("due", act.optString("due", "")).put("urgent", act.optBoolean("urgent"));
-                    } else if ("event".equals(kind)) {
-                        CalendarAdd.Cal cal = CalendarAdd.chosen(app);
-                        drafted = new JSONObject().put("kind", "event").put("id", "").put("name", to).put("text", act.optString("say", to))
-                                .put("start", act.optString("start")).put("minutes", act.optInt("minutes", 60))
-                                .put("both", act.optBoolean("both")).put("urgent", act.optBoolean("urgent")).put("calendar", cal == null ? "" : cal.name);
+                    JSONArray acts = out.optJSONArray("actions");
+                    List<String> said = new ArrayList<>();
+                    StringBuilder notes = new StringBuilder(out.optString("note", ""));
+                    for (int i = 0; acts != null && i < acts.length(); i++) {
+                        JSONObject one = acts.getJSONObject(i);
+                        JSONObject made = match(app, one, one.optString("answer"), waiting);
+                        JSONObject d = made.optJSONObject("draft");
+                        if (d == null) { notes.append(notes.length() > 0 ? " " : "").append(made.optString("text")); continue; }
+                        said.add(made.optString("text"));
+                        if (drafted == null) { drafted = d; continue; }
+                        // The first one carries the others, so that an older glasses app still shows that one.
+                        if (!drafted.has("more")) drafted.put("more", new JSONArray());
+                        drafted.getJSONArray("more").put(d);
+                    }
+                    if (drafted == null) text = notes.toString();
+                    else {
+                        text = String.join("; ", said);
+                        if (notes.length() > 0) drafted.put("note", notes.toString());
                     }
                 }
             } catch (Exception e) {
@@ -212,6 +184,60 @@ final class Ask {
         t.setDaemon(true);
         t.start();
         return null;
+    }
+
+    /** The real person, text or task for what Claude named: {text, draft}, without a draft when there is none. */
+    private static JSONObject match(Context app, JSONObject act, String text, List<MsgStore.Entry> waiting) throws Exception {
+        JSONObject drafted = null;
+        String kind = act.optString("kind", "");
+        String to = act.optString("to", "").trim();
+        String message = act.optString("message", "").trim();
+        if ("text".equals(kind) || "call".equals(kind)) {
+            People.Person p = People.byName(app, to);
+            if (p == null) text = "I could not match \"" + to + "\" to one of your quick contacts.";
+            else if ("text".equals(kind) && message.isEmpty()) text = "I did not catch what to say to " + p.name + ".";
+            else if ("text".equals(kind)) {
+                drafted = new JSONObject().put("kind", "text").put("id", p.id).put("name", p.name).put("text", message);
+                text = "Draft to " + p.name + ": " + message;
+            } else {
+                drafted = new JSONObject().put("kind", "call").put("id", p.id).put("name", p.name).put("text", "");
+                text = "Call " + p.name + "?";
+            }
+        } else if ("reply".equals(kind)) {
+            MsgStore.Entry match = null;
+            int matches = 0;
+            String want = to.toLowerCase(Locale.US);
+            for (MsgStore.Entry e : waiting) {
+                if (e.gone || e.who == null) continue;
+                String who = e.who.toLowerCase(Locale.US);
+                if (who.equals(want)) { match = e; matches = 1; break; }
+                if (!want.isEmpty() && (who.contains(want) || want.contains(who))) { match = e; matches++; }
+            }
+            if (matches != 1) text = "I could not match \"" + to + "\" to a text that is waiting.";
+            else if (message.isEmpty()) text = "I did not catch what to say to " + match.who + ".";
+            else {
+                drafted = new JSONObject().put("kind", "reply").put("id", match.key).put("name", match.who).put("text", message);
+                text = "Reply to " + match.who + ": " + message;
+            }
+        } else if ("add".equals(kind) && !to.isEmpty()) {
+            drafted = new JSONObject().put("kind", "add").put("id", "").put("name", to).put("text", act.optString("say", to))
+                    .put("due", act.optString("due", "")).put("urgent", act.optBoolean("urgent"));
+        } else if ("go".equals(kind)) {
+            drafted = new JSONObject().put("kind", "go").put("id", "").put("name", to).put("text", to);
+        } else if ("stop".equals(kind)) {
+            drafted = new JSONObject().put("kind", "stop").put("id", "").put("name", Trip.to()).put("text", "");
+        } else if ("done".equals(kind) && !act.optString("id", "").isEmpty()) {
+            drafted = new JSONObject().put("kind", "done").put("id", act.optString("id")).put("name", to).put("text", to);
+        } else if ("change".equals(kind)) {
+            drafted = new JSONObject().put("kind", "change").put("id", act.optString("id")).put("name", to).put("text", act.optString("say", to))
+                    .put("due", act.optString("due", "")).put("urgent", act.optBoolean("urgent"));
+        } else if ("event".equals(kind)) {
+            CalendarAdd.Cal cal = CalendarAdd.chosen(app);
+            drafted = new JSONObject().put("kind", "event").put("id", "").put("name", to).put("text", act.optString("say", to))
+                    .put("start", act.optString("start")).put("minutes", act.optInt("minutes", 60))
+                    .put("both", act.optBoolean("both")).put("urgent", act.optBoolean("urgent")).put("calendar", cal == null ? "" : cal.name);
+        }
+        return new JSONObject().put("text", text).put("draft", drafted);
     }
 
     private static synchronized void timed(int my, boolean ok, boolean fast) {

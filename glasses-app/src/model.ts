@@ -74,7 +74,7 @@ function say(text: string): void {
     if (mine !== aloudRun) return
     aloudEnd = spoken ? Date.now() : 0
     if (!spoken) aloud = ''
-    else if (writing && !arriving && route() === 'answer') { settle(); wrote() }     // heard to the end: no need to wait for the words
+    else if (answerPen.busy() && !arriving && route() === 'answer') { answerPen.settle(); wrote() }     // heard to the end: no need to wait for the words
     if (spoken && (route() === 'answer' || route() === 'offer')) awake()       // the time to answer starts now
   }).catch(() => { if (mine === aloudRun) { aloud = ''; aloudEnd = 0 } })
 }
@@ -98,7 +98,7 @@ let earLive = false
 export function deaf(): boolean {
   if (!hands) return false
   if (aloudAt(Date.now())) return true
-  return route() === 'answer' && (thinking || writing || Date.now() < readDue)
+  return route() === 'answer' && (thinking || answerPen.busy() || Date.now() < readDue)
 }
 
 let told = ''                     // the last short message, for a conversation to pick up on
@@ -451,28 +451,31 @@ export function setDashStyle(i: number): void {
 /** A heading and up to four lines for the box on the chat home: what matters now, or a look at the highlighted icon. */
 export const chatHead = state('')
 export const chatBody = state('')
-const HOME_WRAP = 30
+/** Letters on a line of the box when this app cuts the lines, and how many lines fit under the heading on the chat home. */
+function homeWrap(): number { return Math.floor(630 / cardFont.get()) }
+function homeRows(): number { return Math.max(1, Math.min(4, Math.floor(109 / FIT.px))) }
 
 /** At most this many lines, with an ellipsis when there was more. */
 function cut(text: string, lines: number): string {
-  const all = paginate(text, HOME_WRAP)
+  const all = paginate(text, homeWrap())
   if (all.length <= lines) return all.join('\n')
-  return [...all.slice(0, lines - 1), `${`${all[lines - 1]} ${all[lines]}`.slice(0, HOME_WRAP - 1).trimEnd()}…`].join('\n')
+  return [...all.slice(0, lines - 1), `${`${all[lines - 1]} ${all[lines]}`.slice(0, homeWrap() - 1).trimEnd()}…`].join('\n')
 }
 
 function showChatHome(): void {
+  const rows = homeRows()
   const list = (head: string, lines: string[]): void => {
     put(chatHead, head)
-    put(chatBody, (lines.length > 4 ? [...lines.slice(0, 3), `and ${lines.length - 3} more`] : lines).map(l => cut(l, 1)).join('\n'))
+    put(chatBody, (lines.length > rows && rows > 1 ? [...lines.slice(0, rows - 1), `and ${lines.length - rows + 1} more`] : lines.slice(0, rows)).map(l => cut(l, 1)).join('\n'))
   }
   const events = eventsOn('today')
   const t = info.today
   const many = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
   if (selected === 0) {
-    const two = messages.slice(0, 2)
+    const two = messages.slice(0, Math.min(2, rows))
     if (two.length === 0) { list('Texts', ['No texts waiting.', 'Press to write one.']); return }
     put(chatHead, `${many(messages.length, 'text')}  ·  press to open`)
-    put(chatBody, two.map(m => cut(`${m.who}: ${m.text}`, two.length === 1 ? 4 : 2)).join('\n'))
+    put(chatBody, two.map(m => cut(`${m.who}: ${m.text}`, Math.max(1, Math.floor(rows / two.length)))).join('\n'))
   } else if (selected === 1) {
     list(events?.length ? `${many(events.length, 'event')} today  ·  press to open` : 'Today', !events ? ['Allow the calendar', 'in the phone app.'] : events.length ? events : ['Nothing left today.'])
   } else if (selected === 5) {
@@ -486,10 +489,10 @@ function showChatHome(): void {
     const first = t.tasks.find(x => x.urgent) ?? t.tasks[0]
     const later = [events?.length ? cut(`Next: ${events[0]}`, 1) : '', first ? cut(`${first.urgent ? 'Urgent' : 'To do'}: ${first.title}`, 1) : ''].filter(x => x)
     // A text gets the room that is left.
-    if (messages.length) lines.push(cut(`${messages[0].who}: ${messages[0].text}`, Math.max(1, 4 - lines.length - later.length)))
+    if (messages.length) lines.push(cut(`${messages[0].who}: ${messages[0].text}`, Math.max(1, rows - lines.length - later.length)))
     lines.push(...later)
     put(chatHead, h < 4 ? 'Hello, night owl' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening')
-    put(chatBody, lines.length ? lines.join('\n').split('\n').slice(0, 4).join('\n') : 'Nothing waiting for you.\nPress and talk to me.')
+    put(chatBody, lines.length ? lines.join('\n').split('\n').slice(0, rows).join('\n') : 'Nothing waiting for you.\nPress and talk to me.')
   }
 }
 
@@ -948,13 +951,13 @@ function moodFor(here: Route, hearing: boolean, working: boolean): Mood | undefi
   if (here === 'dash') return dashStyle !== CHAT_HOME ? undefined : 'idle'      // one picture: a second one would hold up the crown
   if (here === 'home') return undefined
   // It is the one telling you: it talks at first, and for as long as a long text keeps moving.
-  if (here === 'card' || here === 'alert') return Date.now() < telling || cardMover !== undefined ? 'speaking' : 'idle'
+  if (here === 'card' || here === 'alert') return flasher !== undefined || cardPen.busy() ? 'speaking' : 'idle'
   if (here === 'call') return 'speaking'
   if (here !== 'answer') return 'idle'
   if (ansHead === 'Your helper') return demoAt ? DEMO[Math.min(DEMO.length - 1, Math.floor((Date.now() - demoAt) / DEMO_MS))] : 'idle'
   if (working) return 'thinking'
   if (Date.now() < happyUntil) return 'happy'
-  if (writing || aloudAt(Date.now())) return 'speaking'
+  if (answerPen.busy() || aloudAt(Date.now())) return 'speaking'
   return hands && earLive ? 'listening' : 'idle'
 }
 
@@ -999,6 +1002,7 @@ let offerRetry: (() => void) | undefined
 
 /** Cancel, anywhere in a conversation with Claude: drop it and go back to the dashboard. */
 function cancelConvo(): void {
+  if (route() === 'offer' && line.next.length) { const left = line; nav.pop(); enter(); void nextInLine(left, 'Skipped'); return }
   if (hands && talking && route() === 'offer') { nav.pop(); talkOn('Cancelled. Anything else?'); return }
   collapse()
   openDash()
@@ -1024,6 +1028,7 @@ function cancelStep(): void {
 /** The last step: what is about to happen, with Confirm (or Send), Retry and Cancel. */
 function askOffer(title: string, text: string, yes: string, action: () => Promise<void>, retry: () => void, middle = 'Retry'): void {
   put(offerAgain, middle)
+  if (line.of > 1) title += `  (${line.at} of ${line.of})`
   onYes = action
   offerRetry = retry
   confirmShownAt = Date.now()
@@ -1035,6 +1040,71 @@ function askOffer(title: string, text: string, yes: string, action: () => Promis
   reviewScroll(text, offerScroller, () => route() === 'offer' && confirmText.get() === text)
 }
 
+// ---- Several things in one breath --------------------------------------------------
+//
+// "The haircut is done, and so is the meat, and text Sam I am on my way." What changes the lists or the calendar
+// is shown together and takes one yes. Texts, directions and calls each get their own, one after the other.
+
+interface Line { next: Draft[]; at: number; of: number; note: string }
+const noLine = (): Line => ({ next: [], at: 0, of: 0, note: '' })
+let line = noLine()
+const TOGETHER = ['done', 'add', 'change', 'event']
+const LAST = ['text', 'reply', 'stop', 'go', 'call']
+
+function lineUp(first: Draft): Draft {
+  const all = [first, ...(first.more ?? [])]
+  const lists = all.filter(d => TOGETHER.includes(d.kind ?? 'text'))
+  const others = all.filter(d => !lists.includes(d)).sort((a, b) => LAST.indexOf(a.kind ?? 'text') - LAST.indexOf(b.kind ?? 'text'))
+  const offers = lists.length > 1 ? [{ kind: 'batch' as const, id: '', name: '', text: '', more: lists }, ...others] : [...lists, ...others]
+  line = { next: offers.slice(1), at: 1, of: offers.length, note: first.note ?? '' }
+  return offers[0]
+}
+
+/** The next one of several, over the conversation. */
+async function nextInLine(left: Line, said: string): Promise<void> {
+  if (route() !== 'answer') { if (route() !== 'home') collapse(); nav.push('answer'); enter() }
+  talking = true
+  line = { ...left, next: left.next.slice(1), at: left.at + 1 }
+  const d = left.next[0]
+  if (d.kind === 'go') {
+    try {
+      const got = await places(d.name)
+      choices = got.found
+      choice = 0
+      inMiles = got.miles
+    } catch { choices = [] }
+    if (choices.length === 0) { const note = `${line.note} I could not find ${d.name}.`.trim(); line = noLine(); talkOn(`${said}. ${note} Anything else?`); return }
+  }
+  offerDraft(d)
+  if (route() === 'offer') say(`${said}. ${confirmTitle.get()} ${confirmText.get().replace(/\n/g, ', ')}`)
+}
+
+const flatText = (d: Draft): string => (d.kind === 'done' ? d.name : d.text).replace(/\n/g, ', ')
+
+async function doOne(d: Draft): Promise<void> {
+  if (d.kind === 'done') { await taskDone(d.id); dropTask(d.id) }
+  else if (d.kind === 'add') await taskAdd(d.name, d.due ?? '', d.urgent === true)
+  else if (d.kind === 'change') await taskChange(d.id, d.due ?? '', d.urgent === true)
+  else await eventAdd(d)
+}
+
+function offerBatch(all: Draft[], again: () => void): void {
+  const kind = all.every(d => d.kind === all[0].kind) ? all[0].kind : undefined
+  const n = all.length
+  const where = all.find(d => d.calendar)?.calendar
+  const title = kind === 'done' ? `Mark these ${n} complete?` : kind === 'add' ? `Add these ${n} tasks?` : kind === 'change' ? `Change these ${n} tasks?`
+    : kind === 'event' ? `Add these ${n} to ${where ? clip(where, 16) : 'your calendar'}?` : `Do all ${n} of these?`
+  const names: Partial<Record<string, string>> = { done: 'Done', add: 'Add', change: 'Change', event: 'Calendar' }
+  askOffer(title, all.map(d => `${kind ? '' : `${names[d.kind ?? '']}: `}${flatText(d)}`).join('\n'), 'Confirm', async () => {
+    const failed: string[] = []
+    for (const d of all) try { await doOne(d) } catch { failed.push(clip(d.name, 30)) }
+    if (failed.length === n) throw new Error('None of them worked. Try again.')
+    tell(failed.length ? `${n - failed.length} of ${n} done. Not done: ${failed.join(', ')}` : `All ${n} ${kind === 'done' ? 'marked complete' : kind === 'add' || kind === 'event' ? 'added' : kind === 'change' ? 'changed' : 'done'}`)
+    collapse()
+    void refresh()
+  }, again)
+}
+
 /** What Claude proposed from a spoken request: shown for a press, never done on its own. */
 function offerDraft(draft: Draft): void {
   const kind = draft.kind ?? 'text'
@@ -1044,7 +1114,9 @@ function offerDraft(draft: Draft): void {
     nav.pop()
     openAsk()
   }
-  if (kind === 'go') {
+  if (kind === 'batch') {
+    offerBatch(draft.more ?? [], again)
+  } else if (kind === 'go') {
     offerPlace(again)
   } else if (kind === 'stop') {
     askOffer('End directions?', tripName() || draft.name, 'End', async () => {
@@ -1205,7 +1277,6 @@ async function addDictatedTask(text: string): Promise<void> {
 
 let calDay: 'today' | 'tomorrow' = 'today'
 let calPage = 0
-const CAL_LINES = 5
 
 /** One day's events, or undefined when the calendar is not shared (or the phone app is an old one). */
 function eventsOn(day: 'today' | 'tomorrow'): string[] | undefined {
@@ -1215,7 +1286,7 @@ function eventsOn(day: 'today' | 'tomorrow'): string[] | undefined {
 function showCalendar(): void {
   const name = calDay === 'today' ? 'Today' : 'Tomorrow'
   const events = eventsOn(calDay)
-  const pagesOf = Math.max(1, Math.ceil((events?.length ?? 0) / CAL_LINES))
+  const pagesOf = Math.max(1, Math.ceil((events?.length ?? 0) / FIT.lines))
   if (calPage >= pagesOf) calPage = 0
   buttons('calendar', pagesOf > 1 ? [0, 1] : [1])
   put(calTitle, events && events.length > 0 ? `${name}  (${events.length})` : name)
@@ -1223,7 +1294,7 @@ function showCalendar(): void {
   else if (!events) put(calText, 'Update the DailyHUD phone app to see your calendar.')
   else if (events.length === 0) put(calText, calDay === 'today' ? 'Nothing left on your calendar today.' : 'Nothing on your calendar tomorrow.')
   else {
-    put(calText, events.slice(calPage * CAL_LINES, (calPage + 1) * CAL_LINES).map(e => clip(e, HOME_WRAP)).join('\n'))
+    put(calText, events.slice(calPage * FIT.lines, (calPage + 1) * FIT.lines).map(e => clip(e, homeWrap())).join('\n'))
   }
 }
 
@@ -1298,6 +1369,7 @@ async function actOnCall(action: 'answer' | 'decline'): Promise<void> {
 /** Back to the clock in the corner. Texts that are still waiting keep the bell lit. */
 export function collapse(): void {
   hush()
+  line = noLine()
   talking = false
   earUp = false
   clearCard()
@@ -1381,31 +1453,29 @@ function showHome(): void {
 // ---- The new-text card ---------------------------------------------------------------
 //
 // A new text takes the whole lens, under the time line: the sender's name, the words in an outlined
-// box, and how to answer. The outline flashes for three seconds, then stays lit. A long text always
-// glides upward smoothly, at the reading speed set on the phone. A press opens the mic to answer.
+// bubble, and how to answer. The empty bubble flashes three times, then the words are written out at the reading
+// speed set on the phone, like an answer. A press opens the mic to reply.
 //
 // A notification from another app looks the same, with Close as its only choice.
 //
 // It is a screen of its own, not part of the collapsed screen: that one is rebuilt every time the
 // app shrinks back to it, and a moving text area there froze the app.
 
+const CARD_VIEW = 126            // how tall the words' part of the bubble is
 const CARD_MIN_MS = 12000        // a card stays at least this long
 const CARD_AFTER_MS = 5000       // and this long after a long one has reached its end
-const FLASH_MS = 375             // the outline changes this often...
-const FLASHES = 8                // ...this many times, ending lit
+const FLASH_MS = 300             // the outline changes this often...
+const FLASHES = 6                // ...this many times: three flashes, ending lit
 const CARD_HOLD_MS = 10000       // and this long after the crown was last turned
 /** What is on the card: a text, or (with an alert id) a notification from another app. */
 interface Shown { key: string; who: string; text: string; alert?: string }
 let card: Shown | undefined      // what is on the card right now
 let leaving = false              // it is only waiting to go away
 let cardTimer: ReturnType<typeof setTimeout> | undefined
-let cardMover: ReturnType<typeof setInterval> | undefined
 let flasher: ReturnType<typeof setInterval> | undefined
-let telling = 0                  // the character is telling the news until then
 export const cardWho = state('')
-/** The words, in one of two places: standing still in the middle of the box, or in the moving area. */
-export const cardShort = state('')
-export const cardLong = state('')
+/** The words, as far as they have been written. */
+export const cardText = state('')
 export const cardFrame = state(1)
 export const cardScroller: ScrollController = scrollController()
 export const alertScroller: ScrollController = scrollController()
@@ -1421,10 +1491,9 @@ function clearCard(): void {
   leaving = false
   if (cardTimer) clearTimeout(cardTimer)
   cardTimer = undefined
-  if (cardMover) clearInterval(cardMover)
-  cardMover = undefined
   if (flasher) clearInterval(flasher)
   flasher = undefined
+  cardPen.stop()
 }
 
 /** The card has been read: it goes away by itself in a while. */
@@ -1468,57 +1537,32 @@ function showCard(m: Shown): void {
   const t = new Date()
   put(cardStatus, `New-text card: last put up at ${t.getHours() % 12 || 12}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')} for ${clip(m.who, 24)}.`)
   const text = m.text.replace(/\s+/g, ' ').trim()
-  const fit = cardFit()
-  const still = paginate(text, fit.safe).length <= fit.lines
   // A card already up is taken down first: text areas get their room when the screen is built, and
   // one that was empty then would never show the words put in it now.
   if (onCard()) nav.pop()
   put(cardWho, clip(m.who, 26))
-  put(cardShort, still ? text : '')
-  put(cardLong, still ? '' : text)
+  put(cardText, '…')                               // never empty: see above
   put(cardFrame, 1)
-  telling = Date.now() + 6000
   nav.push(m.alert ? 'alert' : 'card')
   enter()
-  orbTick()
   const box = m.alert ? alertScroller : cardScroller
   nudge(() => box.scrollTo(0))
 
   const up = (): boolean => card === m && onCard()
+  const began = Date.now()
   let flashes = 0
   flasher = setInterval(() => {
-    if (!up() || ++flashes >= FLASHES) {
-      if (flasher) clearInterval(flasher)
-      flasher = undefined
-      put(cardFrame, 1)
-      return
-    }
-    put(cardFrame, flashes % 2 ? 0 : 1)
-  }, FLASH_MS)
-
-  const began = Date.now()
-  if (still) { leaveIn(CARD_MIN_MS); return }
-
-  // The box starts out full of unread lines, so it rests that long before it starts to move.
-  const sec = scrollSec() > 0 ? scrollSec() : 3
-  const end = Math.max(0, paginate(text, fit.wrap).length - fit.lines) * fit.px
-  const step = fit.px * TICK_MS / (sec * 1000)
-  let moved = 0
-  cardTimer = setTimeout(() => {
+    flashes++
+    if (up() && flashes < FLASHES) { put(cardFrame, flashes % 2 ? 0 : 1); return }
+    if (flasher) clearInterval(flasher)
+    flasher = undefined
+    put(cardFrame, 1)
     if (!up()) return
-    cardMover = setInterval(() => {
-      if (!up()) { if (cardMover) clearInterval(cardMover); cardMover = undefined; return }
-      if (moved < end) {
-        moved += step
-        nudge(() => box.scrollBy(step))
-        return
-      }
-      if (cardMover) clearInterval(cardMover)
-      cardMover = undefined
-      nudge(() => box.scrollToEnd({ animated: true }))   // the line estimate may be a little short
-      leaveIn(Math.max(CARD_AFTER_MS, CARD_MIN_MS - (Date.now() - began)))
-    }, TICK_MS)
-  }, fit.lines * sec * 1000)
+    cardRead = () => { if (up()) leaveIn(Math.max(CARD_AFTER_MS, CARD_MIN_MS - (Date.now() - began))) }
+    cardPen.write(text)
+    orbTick()
+  }, FLASH_MS)
+  orbTick()
 }
 
 /** A press on the card: answer that text. */
@@ -1628,51 +1672,44 @@ let pagedFor = ''
 //   lines:  it jumps up one line at a time
 // With the pace set to off, long text is shown a page at a time and the More button turns the page.
 
-const LINE_CHARS = 18                  // one line, when this app breaks the lines
-const WRAP_CHARS = 21                  // about how much the lens fits on a line when it wraps the text itself
 const LINE_PX = 37                     // height of one line of body text
 const TICK_MS = 125                    // smooth style: eight small moves a second
-export const SCROLL_MAX = 16           // slider steps of half a second: 0 is off, 16 is 8 s per line
+export const SCROLL_MAX = 18           // slider steps of 20 words a minute: 0 is off, 1 is 60, 18 is 400
 
 // ---- Text size of messages ---
 //
-// One slider on the phone page sets it for the new-text card and for the Texts screen, which is
-// always a little smaller. The areas keep their size, so bigger letters mean fewer lines at once.
+// One slider on the phone page sets it for everything that is read: pop-ups, texts, answers, tasks, events and the
+// home screen. Titles and buttons keep theirs. The areas keep their size, so bigger letters mean fewer lines at once.
 
 /** What fits: letters on a line (as the lens wraps it, and to be safe), a line's height, and how many lines show. */
 interface Fit { wrap: number; safe: number; px: number; lines: number }
 export const TEXT_MAX = 10             // slider steps of 2: 0 is 24, 10 is 44
 export const TEXT_MIN = -3             // and -3 is 18, the smallest that can still be read on the lens
-const TEXT_START = 4                   // 32
+const TEXT_START = 0                   // 24
 export const textSteps = state(TEXT_START)
 export const textLabel = state('')
-export const cardFont = state(32)
-export const cardLines = state(3)
-export const inboxFont = state(28)
+export const cardFont = state(24)
 
 // Answers, in the box beside the character. What was said before them is a size smaller, and dim.
-export const chatFont = state(22)
-export const chatSmall = state(20)       // what was said before
-function chatFit(): Fit {
-  const f = chatFont.get()
-  return { wrap: Math.floor(27 * 22 / f), safe: Math.floor(24 * 22 / f), px: Math.round(29 * f / 22), lines: f < 20 ? 5 : 4 }
-}
-let CHAT_FIT = chatFit()
-export const CHAT = { view: 134, small: 27, tail: 32 }       // tail: room under the last line, so a new one is in sight at once
+export const chatSmall = state(20)       // what was said before, in a conversation
+export const CHAT = { view: 134, small: 27 }
 const SMALL_WRAP = 28
-// Your own words, and questions to confirm, in the same box.
-const CHECK_FIT: Fit = { wrap: 24, safe: 22, px: 32, lines: 4 }
+/** What fits in the box beside the character. Everything in it has the same size. */
+function boxFit(): Fit {
+  const f = cardFont.get()
+  const px = Math.round(1.32 * f)
+  return { wrap: Math.floor(588 / f), safe: Math.floor(520 / f), px, lines: Math.max(1, Math.floor(CHAT.view / px)) }
+}
+let FIT = boxFit()
+export const boxLines = state(FIT.lines)
+export const homeLines = state(3)
+/** Room under the last line of an answer, so that a new one is in sight at once. */
+export const chatTail = state(FIT.px + 3)
 
 function cardFit(): Fit {
   const f = cardFont.get()
   const px = Math.round(42 * f / 32)
   return { wrap: Math.floor(18 * 32 / f), safe: Math.floor(16 * 32 / f), px, lines: Math.max(1, Math.floor(126 / px)) }
-}
-
-function inboxFit(): Fit {
-  const f = inboxFont.get()
-  const px = Math.round(LINE_PX * f / 28)
-  return { wrap: Math.floor(WRAP_CHARS * 28 / f), safe: Math.floor(LINE_CHARS * 28 / f), px, lines: Math.max(1, Math.floor(CHAT.view / px)) }
 }
 
 // The lens font comes in one thickness only. "Soft" is the same letters with less light: they glow less, so they look finer.
@@ -1713,13 +1750,15 @@ function applyTextSize(): void {
   sizing = undefined
   const was = cardFont.get()
   put(cardFont, 24 + 2 * textSteps.get())
-  put(inboxFont, Math.max(18, cardFont.get() - 4))
-  put(chatFont, Math.min(22, cardFont.get()))          // answers are never larger than texts
   put(chatSmall, Math.min(20, cardFont.get()))
-  CHAT_FIT = chatFit()
-  put(cardLines, cardFit().lines)
+  FIT = boxFit()
+  put(boxLines, FIT.lines)
+  put(homeLines, homeRows())
+  put(chatTail, FIT.px + 3)
   if (was !== cardFont.get() && (route() === 'inbox' || route() === 'answer')) relayout()
   else pagedFor = ''
+  if (route() === 'dash') showPreview()
+  if (route() === 'calendar') showCalendar()
   void storage.set('textSteps', textSteps.get()).catch(() => undefined)
 }
 
@@ -1730,10 +1769,10 @@ export function nudgeTextSize(step: 1 | -1): void {
 export async function loadTextSize(): Promise<void> {
   setTone(await storage.get('textSoft') === true)
   const saved = await storage.get('textSteps')
-  setTextSize(typeof saved === 'number' ? saved : TEXT_START, false)
+  setTextSize(typeof saved === 'number' ? saved : TEXT_START)
 }
 
-export const scrollSteps = state(8)    // 4 seconds per line to start with
+export const scrollSteps = state(6)    // 160 words a minute to start with
 export const scrollLabel = state('')
 export type ScrollStyle = 'smooth' | 'glide' | 'lines'
 let scrollStyle: ScrollStyle = 'smooth'
@@ -1748,8 +1787,14 @@ let mover: ReturnType<typeof setInterval> | undefined
 let scrolled = 0                       // how far the text on screen has moved up, in pixels
 let scrollEnd = 0                      // and how far it has to go
 
-function scrollSec(): number {
-  return scrollSteps.get() / 2
+function wordsAMinute(): number { return scrollSteps.get() > 0 ? 40 + 20 * scrollSteps.get() : 0 }
+/** The pace for what always moves, even with auto-scroll off. */
+function readingPace(): number { return wordsAMinute() || 160 }
+/** One letter at that pace: a word counts as five letters and a space, so the size of the letters makes no difference. */
+function letterMs(): number { return 60000 / (readingPace() * 6) / reading.hurry }
+/** How long a line takes to read. Fewer words fit when the letters are bigger, so then it takes less. 0 is off. */
+function scrollSec(fit: Fit = FIT): number {
+  return wordsAMinute() > 0 ? lineSec(fit) : 0
 }
 
 /** True when the lens holds the whole text and it is moved, not swapped a screenful at a time. */
@@ -1757,9 +1802,11 @@ function flowing(): boolean {
   return scrollSec() > 0 && scrollStyle !== 'lines'
 }
 
+/** The same, but never off. */
+function lineSec(fit: Fit = FIT): number { return (fit.wrap - 2) * 60 / (readingPace() * 6) }
+
 function paintScroll(): void {
-  const sec = scrollSec()
-  put(scrollLabel, sec > 0 ? `Auto-scroll: ${sec.toFixed(1)} seconds per line` : 'Auto-scroll: off (More turns the page)')
+  put(scrollLabel, wordsAMinute() > 0 ? `Reading speed: ${wordsAMinute()} words a minute` : 'Auto-scroll: off (More turns the page)')
   put(styleLabel, scrollStyle === 'smooth' ? 'Scroll style: smooth (keeps moving)'
     : scrollStyle === 'glide' ? 'Scroll style: glide (slides a line, rests)'
     : 'Scroll style: lines (jumps a line at a time)')
@@ -1771,7 +1818,7 @@ export function setScroll(value: number, save = true): void {
   put(scrollSteps, Math.max(0, Math.min(SCROLL_MAX, Math.round(Number(value) || 0))))
   paintScroll()
   relayout()
-  if (save) void storage.set('scrollSteps', scrollSteps.get()).catch(() => undefined)
+  if (save) void storage.set('paceSteps', scrollSteps.get()).catch(() => undefined)
 }
 
 let sliding: ReturnType<typeof setTimeout> | undefined
@@ -1798,8 +1845,11 @@ export async function toggleScrollStyle(): Promise<void> {
 }
 
 export async function loadScroll(): Promise<void> {
-  const saved = await storage.get('scrollSteps')
+  const saved = await storage.get('paceSteps')
+  // It used to be set in half seconds for a line of about four words: the same speed, in words.
+  const old = await storage.get('scrollSteps')
   if (typeof saved === 'number') setScroll(saved, false)
+  else if (typeof old === 'number') setScroll(old > 0 ? Math.max(1, (500 / old - 40) / 20) : 0)
   const style = await storage.get('scrollStyle')
   if (style === 'smooth' || style === 'glide' || style === 'lines') setScrollStyle(style)
 }
@@ -1863,9 +1913,9 @@ function autoScroll(fresh = false): void {
   stopScroll()
   const sec = scrollSec()
   const here = route()
-  if (here === 'answer' && !thinking) settle()     // back on an answer that was being written: all of it
+  if (here === 'answer' && !thinking && answerPen.busy()) answerPen.settle()     // back on an answer that was being written: all of it
   if (here !== 'inbox') return
-  const fit = inboxFit()
+  const fit = FIT
   const box = inboxScroller
   if (fresh || !flowing()) {
     scrolled = 0
@@ -1924,7 +1974,7 @@ function skipAhead(): boolean {
   if (!flowing() || scrolled >= scrollEnd) return false
   const box = inboxScroller
   // Two lines, or one when the letters are so big that two would skip past unread words.
-  const fit = inboxFit()
+  const fit = FIT
   const by = Math.min(2, fit.lines) * fit.px
   scrolled += by
   nudge(() => box.scrollBy(by, { animated: true }))
@@ -1972,7 +2022,7 @@ function showInbox(): void {
   const id = `${m.key}\n${m.text}`
   if (id !== pagedFor) {                          // a different or changed message: back to page 1
     pagedFor = id
-    pages = screens(m.text, inboxFit())
+    pages = screens(m.text, FIT)
     page = 0
     if (route() === 'inbox') autoScroll(true)
   }
@@ -1985,7 +2035,7 @@ function showInbox(): void {
   else if (messages.length > 1) put(nextLabel, 'Next')
   else put(nextLabel, pages.length > 1 ? 'Top' : 'Next')
   // Several, or a long one: then there is a next. One that glides by itself can still be moved along.
-  const long = pages.length > 1 || (flowing() && paginate(m.text, inboxFit().wrap).length > inboxFit().lines)
+  const long = pages.length > 1 || (flowing() && paginate(m.text, FIT.wrap).length > FIT.lines)
   buttons('inbox', messages.length > 1 || long ? [0, 1, 2, 3, 5, 4] : [0, 1, 3, 5, 4])
 }
 
@@ -2187,10 +2237,13 @@ async function confirmGo(): Promise<void> {
   // Doing what was asked does not end a conversation. Making a call does.
   const goesOn = talking && route() === 'offer' && offerGoesOn
   told = ''
+  const left = route() === 'offer' ? line : noLine()
   put(confirmTitle, 'Working…')
   try {
     await onYes()
-    if (goesOn) { happy(); talkOn(`${told || 'Done'}. Anything else?`) }
+    if (left.next.length) { happy(); await nextInLine(left, told || 'Done') }
+    else if (goesOn && left.note) { happy(); talkOn(`${told || 'Done'}. ${left.note} Anything else?`) }
+    else if (goesOn) { happy(); talkOn(`${told || 'Done'}. Anything else?`) }
     else if (told && !told.startsWith('Calling')) say(told)
   } catch (error) {
     put(confirmTitle, title)
@@ -2249,7 +2302,9 @@ export function screen(): Route { return route() }
 function fromDash(open: () => void): void { collapse(); openDash(); open() }
 
 /** The end of what has been said so far, as much as fits beside the orb. */
-function lastWords(words: string): string { return words.length > 88 ? `…${words.slice(-87)}` : words }
+/** About how many letters the box holds. */
+function heldBy(): number { return Math.max(24, (FIT.wrap - 2) * FIT.lines) }
+function lastWords(words: string): string { return words.length > heldBy() ? `…${words.slice(1 - heldBy())}` : words }
 
 // Words on the lens while the mic is open share the Bluetooth link with the sound itself, and too much drawing
 // used to cut the sound up. So they are drawn a couple of times a second at most, always the newest.
@@ -2372,9 +2427,14 @@ export const spoken = {
 }
 
 const HANDS_PAUSE_MS = 1700   // with voice control on, a shorter silence ends listening
+/** How long a silence means "done". A text, or anything long, is made up while it is being said. */
+function talkPause(spokeMs: number): number {
+  if (!hands && !followUp) return PAUSE_MS
+  return Math.max(!asking ? 3000 : HANDS_PAUSE_MS, spokeMs > 20000 ? 3500 : spokeMs > 7000 ? 2600 : 0)
+}
 const PAUSE_MS = 5000         // five quiet seconds after you have said something ends listening
 const FIRST_WAIT_MS = 10000   // time allowed to start talking
-const MAX_LISTEN_MS = 120000  // and it never listens longer than two minutes
+const MAX_LISTEN_MS = 300000  // and it never listens longer than five minutes
 const MAX_FAILS = 12          // tries in a row, about five seconds, before giving up on the mic
 
 const segments = new Map<string, { revision: number; text: string }>()
@@ -2411,7 +2471,6 @@ function stopReviewScroll(): void {
   revMover = undefined
 }
 
-const CHECK_SEC = 3            // seconds a line when auto-scroll is off: a message being checked always moves
 const CHECK_REST_MS = 4000     // rest at the end before it is shown from the top again
 const CHECK_TIMES = 3
 export const confirmScroller: ScrollController = scrollController()
@@ -2424,11 +2483,11 @@ export const offerScroller: ScrollController = scrollController()
 function reviewScroll(text: string, box: ScrollController, up: () => boolean): void {
   stopReviewScroll()
   nudge(() => box.scrollTo(0))
-  const lines = text.split('\n').reduce((n, part) => n + paginate(part, CHECK_FIT.wrap).length, 0)
-  const end = Math.max(0, lines - CHECK_FIT.lines) * CHECK_FIT.px
+  const lines = text.split('\n').reduce((n, part) => n + paginate(part, FIT.wrap).length, 0)
+  const end = Math.max(0, lines - FIT.lines) * FIT.px
   if (end <= 0) return
-  const sec = scrollSec() > 0 ? scrollSec() : CHECK_SEC
-  const step = CHECK_FIT.px * TICK_MS / (sec * 1000)
+  const sec = lineSec()                 // also with auto-scroll off: a message being checked always moves
+  const step = FIT.px * TICK_MS / (sec * 1000)
   let times = 0
   const pass = (): void => {
     revTimer = undefined
@@ -2452,7 +2511,7 @@ function reviewScroll(text: string, box: ScrollController, up: () => boolean): v
     }, TICK_MS)
   }
   // The first lines are up already, so it rests that long before moving.
-  const rest = (): void => { revTimer = setTimeout(pass, CHECK_FIT.lines * sec * 1000) }
+  const rest = (): void => { revTimer = setTimeout(pass, FIT.lines * sec * 1000) }
   rest()
 }
 
@@ -2468,7 +2527,7 @@ function showDictation(): void {
     if (listenContext) {
       // Answering Claude, or redoing a message: what you are answering stays up while you talk.
       put(dictStatus, cued ? `Speak now. ${hands || followUp ? 'A pause ends it.' : '5 quiet seconds ends it.'}` : 'Get ready…')
-      put(dictText, clip(listenContext, PAGE_CHARS + 15))
+      put(dictText, listenContext.length > heldBy() ? lastWords(listenContext) : listenContext)
     } else put(dictText, cued ? (hands ? 'Speak now.\nStops when you pause.' : 'Speak now.\nStops after 5 quiet seconds, or press.') : 'Get ready…')
     return
   }
@@ -2741,7 +2800,7 @@ async function beginRecording(my: number): Promise<void> {
         return
       }
       const done = now - listenStart > MAX_LISTEN_MS ||
-        (rec.voiced() ? now - rec.lastVoiceAt() > (hands || followUp ? HANDS_PAUSE_MS : PAUSE_MS) : now - listenStart > NO_VOICE_MS)
+        (rec.voiced() ? now - rec.lastVoiceAt() > talkPause(rec.lastVoiceAt() - listenStart) : now - listenStart > NO_VOICE_MS)
       if (done) void quietEnd()
     }, 250)
   } catch (error) {
@@ -3045,10 +3104,9 @@ function showAnswer(title: string, text: string, how: 'write' | 'on' | 'whole' =
   ansFull = text
   readDue = 0
   put(ansTitle, headline())
-  if (how !== 'on') { layChat(); rise = 0 }
+  if (how !== 'on') layChat()
   if (thinking || how === 'whole') {
-    stopPen()
-    words = text.split(/\s+/).filter(w => w)
+    answerPen.stop()
     put(ansText, text)
     nudge(() => answerScroller.scrollToEnd({ animated: thinking }))
   } else write(text, how === 'on')
@@ -3061,83 +3119,106 @@ function showAnswer(title: string, text: string, how: 'write' | 'on' | 'whole' =
 // was said before goes out of sight at the top. A moment after the last word it is the user's turn.
 
 const DRAW_MS = 200               // each drawing goes over Bluetooth: faster than this, words go up two or three at a time
-let words: string[] = []
-let wordAt = 0                    // how many of them are up
-let writing = false
-let pen: ReturnType<typeof setTimeout> | undefined
-let lift: ReturnType<typeof setInterval> | undefined
-let rise = 0                      // how far the page has been moved up, in pixels
 let askedAt = 0                   // when the answer screen was put up
 
-/** Seconds a line. With auto-scroll off there is still a pace to write at. */
-function penSec(): number { return (scrollSec() || CHECK_SEC) / reading.hurry }
-
-function stopPen(): void {
-  if (pen) clearTimeout(pen)
-  pen = undefined
-  if (lift) clearInterval(lift)
-  lift = undefined
-  writing = false
+interface Desk {
+  text: State<string>
+  box(): ScrollController
+  fit(): Fit
+  view: number                    // how tall the box is
+  above(): number                 // what is in it over the writing
+  up(): boolean                   // it is on screen
+  more(): boolean                 // more is coming: the last word may still be half a word
+  done(): void                    // the last word is up
 }
+interface Pen { write(text: string, on?: boolean): void; stop(): void; settle(): void; busy(): boolean }
 
-/** Writes this, or goes on with more of what is being written. While more is coming, the last word may still be half a word. */
-function write(text: string, on = false): void {
-  const all = text.split(/\s+/).filter(w => w)
-  if (!on) { stopPen(); wordAt = 0 }
-  words = arriving ? all.slice(0, -1) : all
-  wordAt = Math.min(wordAt, words.length)
-  writing = true
-  if (!pen) dip()
-}
+function penFor(d: Desk): Pen {
+  let words: string[] = []
+  let at = 0                      // how many of them are up
+  let busy = false
+  let next: ReturnType<typeof setTimeout> | undefined
+  let lift: ReturnType<typeof setInterval> | undefined
+  let rise = 0                    // how far the page has been moved up, in pixels
 
-function dip(): void {
-  pen = undefined
-  if (route() !== 'answer') { stopPen(); return }
-  if (wordAt >= words.length) {
-    if (arriving) return                         // write() goes on when there is more
-    settle()
-    wrote()
-    return
+  const stop = (): void => {
+    if (next) clearTimeout(next)
+    next = undefined
+    if (lift) clearInterval(lift)
+    lift = undefined
+    busy = false
   }
-  const letterMs = penSec() * 1000 / (CHAT_FIT.wrap - 2)
-  let ms = 0
-  do ms += (words[wordAt++].length + 1) * letterMs
-  while (wordAt < words.length && ms < DRAW_MS)
-  put(ansText, words.slice(0, wordAt).join(' '))
-  follow()
-  awake()                                        // reading is not idling
-  pen = setTimeout(dip, ms)
-}
-
-/** Keeps the line being written in sight. */
-function follow(): void {
-  const lines = paginate(ansText.get(), CHAT_FIT.wrap).length
-  const over = chatWasH.get() + chatSaidH.get() + chatAskedH.get() + lines * CHAT_FIT.px + CHAT.tail - CHAT.view
-  // A little more than reckoned, in case the lens breaks the lines sooner. It stops at the end of the text by itself.
-  const want = over > 0 ? over + lines * 2 : 0
-  if (want <= rise) return
-  if (rise === 0 && wordAt < 6 || scrollStyle !== 'smooth') {      // what came before makes room right away
-    rise = want
-    nudge(() => answerScroller.scrollToEnd({ animated: scrollStyle !== 'lines' }))
-    return
+  /** All of it is up. */
+  const settle = (): void => {
+    stop()
+    at = words.length
+    if (words.length) put(d.text, words.join(' '))
+    nudge(() => d.box().scrollToEnd({ animated: true }))
   }
-  if (lift) clearInterval(lift)
-  lift = setInterval(() => {
-    if (route() !== 'answer' || rise >= want) { if (lift) clearInterval(lift); lift = undefined; return }
-    // A touch faster than the writing, so it is never left behind.
-    const step = CHAT_FIT.px * TICK_MS / (penSec() * 1000) * (want - rise > 1.5 * CHAT_FIT.px ? 2 : 1.15)
-    rise += step
-    nudge(() => answerScroller.scrollBy(step))
-  }, TICK_MS)
+  /** Keeps the line being written in sight. */
+  const follow = (): void => {
+    const fit = d.fit()
+    const lines = paginate(d.text.get(), fit.wrap).length
+    const over = d.above() + lines * fit.px + chatTail.get() - d.view
+    // A little more than reckoned, in case the lens breaks the lines sooner. It stops at the end of the text by itself.
+    const want = over > 0 ? over + lines * 2 : 0
+    if (want <= rise) return
+    if (rise === 0 && at < 6 || scrollStyle !== 'smooth') {      // what came before makes room right away
+      rise = want
+      nudge(() => d.box().scrollToEnd({ animated: scrollStyle !== 'lines' }))
+      return
+    }
+    if (lift) clearInterval(lift)
+    lift = setInterval(() => {
+      if (!d.up() || rise >= want) { if (lift) clearInterval(lift); lift = undefined; return }
+      // A touch faster than the writing, so it is never left behind.
+      const step = fit.px * TICK_MS / (lineSec(fit) * 1000 / reading.hurry) * (want - rise > 1.5 * fit.px ? 2 : 1.15)
+      rise += step
+      nudge(() => d.box().scrollBy(step))
+    }, TICK_MS)
+  }
+  const dip = (): void => {
+    next = undefined
+    if (!d.up()) { stop(); return }
+    if (at >= words.length) {
+      if (d.more()) return                       // write() goes on when there is more
+      settle()
+      d.done()
+      return
+    }
+    const each = letterMs()
+    let ms = 0
+    do ms += (words[at++].length + 1) * each
+    while (at < words.length && ms < DRAW_MS)
+    put(d.text, words.slice(0, at).join(' '))
+    follow()
+    awake()                                      // reading is not idling
+    next = setTimeout(dip, ms)
+  }
+  return {
+    stop, settle, busy: () => busy,
+    /** Writes this, or goes on with more of what is being written. */
+    write(text, on = false) {
+      const all = text.split(/\s+/).filter(w => w)
+      if (!on) { stop(); at = 0; rise = 0 }
+      words = d.more() ? all.slice(0, -1) : all
+      at = Math.min(at, words.length)
+      busy = true
+      if (!next) dip()
+    },
+  }
 }
 
-/** All of it is up. */
-function settle(): void {
-  stopPen()
-  wordAt = words.length
-  if (ansFull && !thinking) put(ansText, words.join(' '))
-  nudge(() => answerScroller.scrollToEnd({ animated: true }))
-}
+const answerPen = penFor({
+  text: ansText, box: () => answerScroller, fit: () => FIT, view: CHAT.view, above: () => chatWasH.get() + chatSaidH.get() + chatAskedH.get(),
+  up: () => route() === 'answer', more: () => arriving, done: () => wrote(),
+})
+let cardRead: () => void = () => undefined
+const cardPen = penFor({
+  text: cardText, box: () => card?.alert ? alertScroller : cardScroller, fit: cardFit, view: CARD_VIEW, above: () => 0,
+  up: () => card !== undefined && onCard(), more: () => false, done: () => cardRead(),
+})
+function write(text: string, on = false): void { answerPen.write(text, on) }
 
 const ELSE = /\b(?:any|some)thing else\b[^.?!]*\?\s*$/i
 /** Whether Claude needs an answer, apart from "Anything else?". */
@@ -3186,6 +3267,7 @@ export function standing(): string {
 async function submitAsk(question: string): Promise<void> {
   mark('question sent')
   hush()
+  line = noLine()
   const before = answerUnder && talking && !thinking ? ansFull : ''
   const was: [Turn, Turn | undefined] = [turn, past]
   // In the same conversation, the last question and answer move up and stay in sight.
@@ -3235,7 +3317,7 @@ async function submitAsk(question: string): Promise<void> {
       if (now.state === 'done') {
         title = 'Claude'
         text = now.answer || 'No answer came back.'
-        drafted = now.draft
+        drafted = now.draft && lineUp(now.draft)
         break
       }
       if (now.state === 'error') { text = now.answer || 'Something went wrong.'; break }
@@ -3256,7 +3338,7 @@ async function submitAsk(question: string): Promise<void> {
       choice = 0
       inMiles = got.miles
       if (choices.length === 0) { text = `I could not find ${drafted.name}. Try the street address.`; drafted = undefined }
-      else if (choices.length === 1 && !tripName()) {
+      else if (choices.length === 1 && !tripName() && !line.next.length) {
         // Only one place it can be: off you go. The address is named, so a wrong one is noticed.
         const to = choices[0]
         await navStart(to)
@@ -3293,6 +3375,7 @@ async function submitAsk(question: string): Promise<void> {
   if (drafted && route() === 'answer') {
     offerDraft(drafted)
     if (route() === 'offer') say(`${confirmTitle.get()} ${confirmText.get().replace(/\n/g, ', ')}`)
-  } else if (route() === 'answer') say(text)
+  } else if (route() === 'answer' && title === 'Claude' && line.next.length) await nextInLine(line, text.replace(ELSE, '').replace(/[. ]+$/, ''))
+  else if (route() === 'answer') say(text)
 }
 

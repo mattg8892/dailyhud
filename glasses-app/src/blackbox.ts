@@ -5,7 +5,7 @@
 // It never holds what anyone said or wrote, names, places or keys: only the app's own steps.
 import { appContext, state, storage } from 'rapp'
 
-export const VERSION = '0.21.0'
+export const VERSION = '0.21.1'
 const STEPS = 60
 const REPORTS = 5
 export const pace = { beatMs: 10000, saveMs: 1000 }
@@ -66,6 +66,7 @@ export function oops(where: string, e: unknown): void {
   const what = `${where}: ${plainError(e)}`
   if (box) { box.errorAt = Date.now(); box.error = what }
   mark(`ERROR ${what}`)
+  write()                                           // at once: there may not be time for more
 }
 
 /** Runs it; an error is written down and goes no further, so one bad moment does not take the app along. */

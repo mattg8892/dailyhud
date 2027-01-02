@@ -1,6 +1,6 @@
 {
   "package": "io.github.mattg8892.dailyhud",
-  "version": "0.21.0+31",
+  "version": "0.21.1+32",
   "name": "@string/app_name",
   "lang": "system",
   "icon": "res/app_icon.svg",

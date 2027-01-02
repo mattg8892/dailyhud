@@ -70,12 +70,11 @@ function say(text: string): void {
   const mine = ++aloudRun
   aloud = text
   aloudEnd = 0
-  if (hands && route() === 'answer') paintAnsNext()       // Stop, from the first moment
   sayAloud(text).then(spoken => {
     if (mine !== aloudRun) return
     aloudEnd = spoken ? Date.now() : 0
     if (!spoken) aloud = ''
-    else { heardOut = true; readDue = 0 }
+    else if (writing && !arriving && route() === 'answer') { settle(); wrote() }     // heard to the end: no need to wait for the words
     if (spoken && (route() === 'answer' || route() === 'offer')) awake()       // the time to answer starts now
   }).catch(() => { if (mine === aloudRun) { aloud = ''; aloudEnd = 0 } })
 }
@@ -91,21 +90,16 @@ export function hush(): void {
 /** What was being read aloud at this moment, or ''. */
 export function aloudAt(at: number): string { return aloud && (!aloudEnd || at < aloudEnd + 400) ? aloud : '' }
 
-// With voice control on, the mic is off while Claude is answering: until it has been read aloud, or for as
-// long as it takes to read, because anything said meanwhile (reading it out to someone, say) is not for Claude.
-export const reading = { baseMs: 1000, wordMs: 400 }
+// With voice control on, the mic is off while Claude is answering: until the last word is written and has been
+// read aloud, and a moment after that, because anything said meanwhile is not for Claude.
+export const reading = { gapMs: 1000, hurry: 1 }        // the pause before the mic opens; and how much faster to write, for tests
 let readDue = 0
-let heardOut = false               // it was read aloud to the end: no need to wait for the eyes as well
 let earLive = false
 export function deaf(): boolean {
   if (!hands) return false
   if (aloudAt(Date.now())) return true
-  return route() === 'answer' && (thinking || Date.now() < readDue || ansMoving())
+  return route() === 'answer' && (thinking || writing || Date.now() < readDue)
 }
-/** A long answer is still scrolling by. */
-function ansMoving(): boolean { return talking && !heardOut && route() === 'answer' && (scrollTimer !== undefined || mover !== undefined) }
-/** A press would only move to the next page: that is left alone. */
-function stoppable(): boolean { return deaf() && route() === 'answer' && (thinking || flowing() || ansPage >= ansPages.length - 1) }
 
 let told = ''                     // the last short message, for a conversation to pick up on
 function tell(message: string): void {
@@ -185,7 +179,6 @@ export const chatAsked = state('')
 export const chatWasH = state(0)
 export const chatSaidH = state(0)
 export const chatAskedH = state(0)
-export const ansNext = state('Read on')
 export const peopleTitle = state('People')
 export const peopleText = state('')
 
@@ -219,7 +212,7 @@ function ringSet(n: number): State<number>[] {
 export const rings: Record<Route, State<number>[]> = {
   people: ringSet(4), offer: ringSet(3),
   card: ringSet(2), alert: ringSet(1), home: ringSet(1), dash: ringSet(7), inbox: ringSet(6), reply: ringSet(3), dictate: ringSet(3),
-  confirm: ringSet(2), tasks: ringSet(4), calendar: ringSet(2), call: ringSet(3), answer: ringSet(3),
+  confirm: ringSet(2), tasks: ringSet(4), calendar: ringSet(2), call: ringSet(3), answer: ringSet(2),
 }
 // ---- Only the buttons that make sense -----------------------------------------------------
 //
@@ -298,7 +291,8 @@ const ACTIONS: Record<Route, Array<() => void>> = {
   dash: [() => openTexts(), () => openCalendar('today'), () => openCalendar('tomorrow'), () => openAsk(), () => openPeople(), () => openTasks(), () => collapse()],
   // Next is the main button, so a stray press never texts or calls anyone.
   people: [() => nextPerson(), () => textTo(), () => askCall(), () => back()],
-  answer: [() => answerMore(), () => openAsk(), () => back()],
+  // A press that lands as the answer comes up was meant for the screen before it.
+  answer: [() => { if (Date.now() - askedAt > 700) collapse() }, () => openAsk()],
   inbox: [() => openDictation(), () => openQuick(), () => nextMessage(), () => { void ignoreCurrent() }, () => back(), () => openPeople()],
   tasks: [() => nextTask(), () => newTask(), () => askComplete(), () => back()],
   calendar: [() => moreEvents(), () => back()],
@@ -337,6 +331,7 @@ export function press(): void {
 
 const IDLE_MS = 20000           // an open screen left alone shrinks back to the corner
 const IDLE_DICTATED_MS = 45000  // longer when there are dictated words waiting
+const IDLE_TRIP_MS = 10000      // with directions running, the turns come back soon
 const IDLE_ANSWER_MS = 90000    // an answer stays up long enough to read slowly
 let idle: ReturnType<typeof setTimeout> | undefined
 
@@ -353,7 +348,7 @@ function awake(): void {
       collapse()
       if (waiting) flash('No answer, so nothing was done.', 5000)
     }
-  }, route() === 'answer' ? IDLE_ANSWER_MS : route() === 'dictate' || route() === 'offer' ? IDLE_DICTATED_MS : route() === 'confirm' && tripName() ? 8000 : IDLE_MS)
+  }, route() === 'answer' ? (tripName() ? IDLE_TRIP_MS : IDLE_ANSWER_MS) : route() === 'dictate' || route() === 'offer' ? IDLE_DICTATED_MS : route() === 'confirm' && tripName() ? 8000 : IDLE_MS)
 }
 
 /** A press on the corner: the dashboard, with Claude highlighted, so a second press starts talking. */
@@ -887,7 +882,6 @@ const two = (n: number): number => Math.round(n * 100) / 100
 
 let orbUp = false
 let happyUntil = 0
-let tellingUntil = 0            // about as long as the answer takes to read, and never very long
 /** Something was done for you: it is glad for a moment. */
 function happy(): void { happyUntil = Date.now() + 3000 }
 
@@ -919,8 +913,8 @@ function moodFor(here: Route, hearing: boolean, working: boolean): Mood | undefi
   if (ansHead === 'Your helper') return demoAt ? DEMO[Math.min(DEMO.length - 1, Math.floor((Date.now() - demoAt) / DEMO_MS))] : 'idle'
   if (working) return 'thinking'
   if (Date.now() < happyUntil) return 'happy'
-  if (arriving || deaf() || Date.now() < tellingUntil || scrollTimer !== undefined || mover !== undefined) return 'speaking'
-  return earLive ? 'listening' : 'idle'
+  if (writing || aloudAt(Date.now())) return 'speaking'
+  return hands && earLive ? 'listening' : 'idle'
 }
 
 export function orbTick(): void {
@@ -965,7 +959,7 @@ let offerRetry: (() => void) | undefined
 
 /** Cancel, anywhere in a conversation with Claude: drop it and go back to the dashboard. */
 function cancelConvo(): void {
-  if (talking && route() === 'offer') { nav.pop(); talkOn('Cancelled. Anything else?'); return }
+  if (hands && talking && route() === 'offer') { nav.pop(); talkOn('Cancelled. Anything else?'); return }
   collapse()
   openDash()
 }
@@ -1004,7 +998,7 @@ function askOffer(title: string, text: string, yes: string, action: () => Promis
 /** What Claude proposed from a spoken request: shown for a press, never done on its own. */
 function offerDraft(draft: Draft): void {
   const kind = draft.kind ?? 'text'
-  offerGoesOn = kind !== 'go' && kind !== 'stop' && kind !== 'call'
+  offerGoesOn = kind !== 'call'
   // Retry on a message dictates it again for the same person. Retry on anything else starts the request over.
   const again = (): void => {
     nav.pop()
@@ -1087,6 +1081,7 @@ function offerPlace(again: () => void): void {
   const where = place.address && place.address !== place.name ? `${clip(place.address, 60)}\n` : ''
   askOffer(`Go to ${clip(place.name, 30)}?`, `${where}${distanceText(place.meters, inMiles)} away${many ? `  (${choice + 1} of ${choices.length})` : ''}`, 'Confirm', async () => {
     await navStart(place)
+    tell(`Routing you to ${clip(place.name, 40)} now`)
     collapse()
     void refreshAfterChange()
   }, many ? () => {
@@ -1575,7 +1570,6 @@ function back(): void {
   nav.pop()
   enter(route() === 'dash' ? dashAt : undefined)
   autoScroll(true)
-  if (route() === 'answer') paintAnsNext()
 }
 
 // ---- Messages ---------------------------------------------------------------
@@ -1636,7 +1630,7 @@ export const inboxFont = state(28)
 
 // Answers, in the box beside the character. What was said before them is a size smaller, and dim.
 const CHAT_FIT: Fit = { wrap: 27, safe: 24, px: 29, lines: 4 }
-export const CHAT = { view: 134, small: 27 }
+export const CHAT = { view: 134, small: 27, tail: 32 }       // tail: room under the last line, so a new one is in sight at once
 const SMALL_WRAP = 28
 // Your own words, and questions to confirm, in the same box.
 const CHECK_FIT: Fit = { wrap: 24, safe: 22, px: 32, lines: 4 }
@@ -1763,7 +1757,7 @@ function relayout(): void {
   if (here === 'inbox') {
     showInbox()
     autoScroll(true)
-  } else if (here === 'answer' && !thinking && ansFull) showAnswer(ansHead, ansFull, true)
+  } else if (here === 'answer' && !thinking && ansFull) showAnswer(ansHead, ansFull)
 }
 
 // ---- The conversation box ----
@@ -1772,33 +1766,24 @@ interface Turn { q: string; a: string }
 let turn: Turn = { q: '', a: '' }            // the question on screen and its answer
 let past: Turn | undefined                   // the one before it, in the same conversation
 
-/** Fills in everything above the answer, and how much room each part takes. Turned page by page, there is only the answer. */
+/** Fills in everything above the answer, and how much room each part takes. */
 function layChat(): void {
   const short = (text: string, lines: number): { text: string; h: number } => {
     const all = paginate(text, SMALL_WRAP)
-    if (!text || !flowing()) return { text: '', h: 0 }
+    if (!text) return { text: '', h: 0 }
     const kept = all.length > lines ? `${all.slice(0, lines).join(' ').slice(0, -2)}…` : text
     return { text: kept, h: Math.min(lines, all.length) * CHAT.small }
   }
   const was = short(past?.q ?? '', 2)
-  const said = short(past?.a ?? '', 3)
+  const said = short((past?.a ?? '').replace(ELSE, '').trim(), 3)
   const asked = short(turn.q, 2)
   put(chatWas, was.text); put(chatWasH, was.h)
   put(chatSaid, said.text); put(chatSaidH, said.h)
   put(chatAsked, asked.text); put(chatAskedH, asked.h)
 }
 
-/** Where the box starts for the answer (the question on top, or further back when it all fits), where it ends, and how many lines are unread at first. */
-function chatPlace(): { start: number; end: number; unread: number } {
-  const top = chatWasH.get() + chatSaidH.get()
-  const all = top + chatAskedH.get() + paginate(ansPages[0] ?? '', CHAT_FIT.wrap).length * CHAT_FIT.px
-  const end = Math.max(0, all - CHAT.view)
-  const start = Math.min(top, end)
-  return { start, end, unread: Math.max(1, (CHAT.view - (top - start) - chatAskedH.get()) / CHAT_FIT.px) }
-}
-
 /** What to show: the whole text (it is moved), three-line windows (they are swapped), or pages. */
-function screens(text: string, fit = CHAT_FIT): string[] {
+function screens(text: string, fit: Fit): string[] {
   if (scrollSec() <= 0) return paginate(text, fit.safe * fit.lines)
   if (flowing()) return [text.replace(/\s+/g, ' ').trim()]
   const lines = paginate(text, fit.safe)
@@ -1824,26 +1809,23 @@ function autoScroll(fresh = false): void {
   stopScroll()
   const sec = scrollSec()
   const here = route()
-  if (here !== 'inbox' && here !== 'answer') return
-  const fit = here === 'inbox' ? inboxFit() : CHAT_FIT
-  const box = here === 'inbox' ? inboxScroller : answerScroller
-  const chat = here === 'answer' ? chatPlace() : undefined
+  if (here === 'answer' && !thinking) settle()     // back on an answer that was being written: all of it
+  if (here !== 'inbox') return
+  const fit = inboxFit()
+  const box = inboxScroller
   if (fresh || !flowing()) {
     scrolled = 0
-    nudge(() => { if (chat && flowing()) box.scrollTo(chat.start, { animated: true }); else box.scrollTo(0) })
+    nudge(() => box.scrollTo(0))
   }
-  if (here === 'answer') scrollEnd = 0
-  if (sec <= 0 || (here === 'answer' && thinking)) return
+  if (sec <= 0) return
 
   if (flowing()) {
-    const text = here === 'inbox' ? pages[0] ?? '' : ansPages[0] ?? ''
-    scrollEnd = chat ? chat.end - chat.start : Math.max(0, paginate(text, fit.wrap).length - fit.lines) * fit.px
+    scrollEnd = Math.max(0, paginate(pages[0] ?? '', fit.wrap).length - fit.lines) * fit.px
     if (scrolled >= scrollEnd) return
-    const still = (): boolean => route() === here && !(here === 'answer' && thinking)
+    const still = (): boolean => route() === here
     const finish = (): void => {
       stopScroll()
       nudge(() => box.scrollToEnd({ animated: true }))     // the line estimate may be a little short
-      if (here === 'answer') paintAnsNext()
     }
     // A fresh screen is full of unread lines, so it rests that long before moving.
     scrollTimer = setTimeout(() => {
@@ -1868,22 +1850,16 @@ function autoScroll(fresh = false): void {
           if (scrolled >= scrollEnd) finish()
         }, sec * 1000)
       }
-    }, (fresh ? chat ? chat.unread : fit.lines : 0.5) * sec * 1000)
+    }, (fresh ? fit.lines : 0.5) * sec * 1000)
     return
   }
 
-  const more = here === 'inbox' ? page < pages.length - 1 : ansPage < ansPages.length - 1
-  if (!more) return
+  if (page >= pages.length - 1) return
   scrollTimer = setTimeout(() => {
     scrollTimer = undefined
-    const now = route()
-    if (now === 'inbox' && page < pages.length - 1) {
-      page++
-      showInbox()
-    } else if (now === 'answer' && !thinking && ansPage < ansPages.length - 1) {
-      ansPage++
-      paintAnswer()
-    } else return
+    if (route() !== 'inbox' || page >= pages.length - 1) return
+    page++
+    showInbox()
     awake()                            // reading is not idling: do not shrink to the corner mid-message
     autoScroll()
   }, (fresh ? fit.lines : 1) * sec * 1000)
@@ -1892,10 +1868,9 @@ function autoScroll(fresh = false): void {
 /** The More button while text is flowing: jump two lines ahead. False when already at the end. */
 function skipAhead(): boolean {
   if (!flowing() || scrolled >= scrollEnd) return false
-  const here = route()
-  const box = here === 'inbox' ? inboxScroller : answerScroller
+  const box = inboxScroller
   // Two lines, or one when the letters are so big that two would skip past unread words.
-  const fit = here === 'inbox' ? inboxFit() : CHAT_FIT
+  const fit = inboxFit()
   const by = Math.min(2, fit.lines) * fit.px
   scrolled += by
   nudge(() => box.scrollBy(by, { animated: true }))
@@ -2155,7 +2130,7 @@ async function confirmGo(): Promise<void> {
   stopFollow()
   sending = true
   const title = confirmTitle.get()
-  // Doing what was asked does not end a conversation. Driving off or making a call does.
+  // Doing what was asked does not end a conversation. Making a call does.
   const goesOn = talking && route() === 'offer' && offerGoesOn
   told = ''
   put(confirmTitle, 'Working…')
@@ -2197,17 +2172,17 @@ let earSince = 0
 export function onEarFinish(then: () => void): void { earFinish = then }
 let offerGoesOn = false
 const TALK_TITLE = 'Claude  ·  say "that is all" to end'
-const DEAF_TITLE = 'Claude  ·  mic off, press to stop'
+const DEAF_TITLE = 'Claude  ·  mic off while answering'
 /** What to call it: the mic is only said to be on when it is. */
-function headline(): string { return ansHead === TALK_TITLE && !(earLive && !deaf()) ? DEAF_TITLE : ansHead }
+function headline(): string { return ansHead !== TALK_TITLE ? ansHead : !hands ? 'Claude' : earLive && !deaf() ? TALK_TITLE : DEAF_TITLE }
 
 /** Back to the conversation, with something short from this app instead of from Claude. */
 function talkOn(text: string): void {
   if (route() !== 'answer') { if (route() !== 'home') collapse(); nav.push('answer') }
   talking = true
   enter()
+  askedAt = Date.now()
   showAnswer(TALK_TITLE, text)
-  readDue = 0                                 // a few words from this app: nothing to wait for
   say(text)
 }
 /** True while the mic is needed for dictating, or a dictation is being worked out. */
@@ -2247,8 +2222,7 @@ export const spoken = {
     const was = earLive
     earLive = open
     if (route() !== 'answer' || thinking || ansHead !== TALK_TITLE) return
-    if (open !== was) { put(ansTitle, pageTitle()); if (open) awake() }
-    paintAnsNext()
+    if (open !== was) { put(ansTitle, headline()); if (open) awake() }
   },
   listening(): boolean { return earUp && route() === 'dictate' },
   /** Brings up the listening screen, over whatever is there. */
@@ -2296,7 +2270,7 @@ export const spoken = {
   /** In a conversation: whether what is said next is meant for Claude, and whether Claude just asked something. */
   talk(): { on: boolean; asked: boolean } {
     const here = route()
-    return { on: talking && !thinking && !sending && (here === 'answer' || here === 'offer'), asked: here === 'answer' && ansFull.includes('?') && !/Anything else\?$/.test(ansFull) }
+    return { on: talking && !thinking && !sending && (here === 'answer' || here === 'offer'), asked: here === 'answer' && asksBack(ansFull) }
   },
   /** The words on screen in a conversation, which are often read out to someone. */
   shown(): string { return route() === 'answer' ? ansFull : route() === 'offer' ? `${confirmTitle.get()} ${confirmText.get()}` : '' },
@@ -2341,7 +2315,6 @@ export const spoken = {
     offerDraft({ kind: 'reply', id: m.key, name: m.who, text: words.charAt(0).toUpperCase() + words.slice(1) })
     return true
   },
-  moreToRead(): boolean { return ansNext.get() === 'Read on' },
 }
 
 const HANDS_PAUSE_MS = 1700   // with voice control on, a shorter silence ends listening
@@ -2440,7 +2413,7 @@ function showDictation(): void {
     // Bluetooth link carries only your voice.
     if (listenContext) {
       // Answering Claude, or redoing a message: what you are answering stays up while you talk.
-      put(dictStatus, cued ? `Speak now. ${hands ? 'A pause ends it.' : '5 quiet seconds ends it.'}` : 'Get ready…')
+      put(dictStatus, cued ? `Speak now. ${hands || followUp ? 'A pause ends it.' : '5 quiet seconds ends it.'}` : 'Get ready…')
       put(dictText, clip(listenContext, PAGE_CHARS + 15))
     } else put(dictText, cued ? (hands ? 'Speak now.\nStops when you pause.' : 'Speak now.\nStops after 5 quiet seconds, or press.') : 'Get ready…')
     return
@@ -2710,11 +2683,11 @@ async function beginRecording(my: number): Promise<void> {
         void cancelDictation()
         followUp = false
         listenContext = ''
-        back()
+        if (tripName()) collapse(); else back()
         return
       }
       const done = now - listenStart > MAX_LISTEN_MS ||
-        (rec.voiced() ? now - rec.lastVoiceAt() > (hands ? HANDS_PAUSE_MS : PAUSE_MS) : now - listenStart > NO_VOICE_MS)
+        (rec.voiced() ? now - rec.lastVoiceAt() > (hands || followUp ? HANDS_PAUSE_MS : PAUSE_MS) : now - listenStart > NO_VOICE_MS)
       if (done) void quietEnd()
     }, 250)
   } catch (error) {
@@ -2760,6 +2733,7 @@ async function endRecording(): Promise<void> {
   if (my !== run_) return                        // closed or restarted meanwhile
   showLog(kept)
   listenContext = ''
+  const flowingOn = followUp
   followUp = false
   if (convo && kept && !problem) {
     // A message redone by voice: show it and listen for "send" again.
@@ -2776,7 +2750,10 @@ async function endRecording(): Promise<void> {
   review(problem ? 'Could not get your words. Try Retry.' : '')
   if (problem) put(dictText, clip(problem, PAGE_CHARS))
   // Hands free, a question goes straight to Claude: anything it leads to is still asked about first.
-  else if (hands && asking && !tasking && kept && route() === 'dictate') void submitAsk(kept)
+  else if ((hands || flowingOn) && asking && !tasking && kept && route() === 'dictate') {
+    if (flowingOn && (ends(kept) || (!asksBack(ansFull) && /^(?:no|nope|nah|no thanks|no thank you|im good|i'm good)[.! ]*$/i.test(kept)))) collapse()
+    else void submitAsk(kept)
+  }
   else if (rough && !asking && kept) {
     // The words are up and can be sent as they are. Meanwhile Claude tidies them, and the neat ones take
     // their place when they come in time. A question to Claude does not need that.
@@ -2962,8 +2939,6 @@ let arriving = false        // the answer is coming in, a few words at a time
 let thinking = false        // a question is out and the answer is not back yet
 let askRun = 0              // changes whenever a question is started or dropped
 let answerUnder = false     // the dictation screen was opened from an answer
-let ansPages: string[] = ['']
-let ansPage = 0
 const ASK_WAIT_MS = 60000
 
 // A built-in paragraph, for trying out scroll styles and speeds without asking a question.
@@ -3010,68 +2985,141 @@ function openAsk(): void {
 let ansHead = 'Claude'
 let ansFull = ''
 
-function showAnswer(title: string, text: string, same = false): void {
+/** Puts up an answer: written out a word at a time, or all at once when it has been read before. */
+function showAnswer(title: string, text: string, how: 'write' | 'on' | 'whole' = 'write'): void {
   ansHead = title
   ansFull = text
-  if (!same) turn.a = text
-  tellingUntil = thinking || same ? 0 : Date.now() + Math.min(8000, readMs(text))
-  layChat()
-  heardOut = false
-  ansPages = screens(text)
-  ansPage = 0
-  readDue = talking && !thinking ? Date.now() + readMs(ansPages[0]) : 0
-  paintAnswer()
-  autoScroll(true)
-  paintAnsNext()                                // now that it is known whether it all fits
+  readDue = 0
+  put(ansTitle, headline())
+  if (how !== 'on') { layChat(); rise = 0 }
+  if (thinking || how === 'whole') {
+    stopPen()
+    words = text.split(/\s+/).filter(w => w)
+    put(ansText, text)
+    nudge(() => answerScroller.scrollToEnd({ animated: thinking }))
+  } else write(text, how === 'on')
 }
 
-function readMs(text: string): number { return reading.baseMs + text.split(/\s+/).filter(w => w).length * reading.wordMs }
+// ---- Writing it out ------------------------------------------------------------------
+//
+// Claude's words appear one at a time, at the speed set for scrolling, from the moment they start coming in. The
+// box fills from the top; once the writing is on its last line everything moves up under it, smoothly, and what
+// was said before goes out of sight at the top. A moment after the last word it is the user's turn.
 
-function pageTitle(): string {
-  const n = ansPages.length
-  return n > 1 && scrollSec() <= 0 ? `${headline()}  ·  page ${ansPage + 1}/${n}` : headline()
+const DRAW_MS = 200               // each drawing goes over Bluetooth: faster than this, words go up two or three at a time
+const LINE_LETTERS = 25           // about what a line of the box holds
+let words: string[] = []
+let wordAt = 0                    // how many of them are up
+let writing = false
+let pen: ReturnType<typeof setTimeout> | undefined
+let lift: ReturnType<typeof setInterval> | undefined
+let rise = 0                      // how far the page has been moved up, in pixels
+let askedAt = 0                   // when the answer screen was put up
+
+/** Seconds a line. With auto-scroll off there is still a pace to write at. */
+function penSec(): number { return (scrollSec() || CHECK_SEC) / reading.hurry }
+
+function stopPen(): void {
+  if (pen) clearTimeout(pen)
+  pen = undefined
+  if (lift) clearInterval(lift)
+  lift = undefined
+  writing = false
 }
 
-function paintAnswer(): void {
-  put(ansTitle, pageTitle())
-  put(ansText, ansPages[ansPage])
-  paintAnsNext()
+/** Writes this, or goes on with more of what is being written. While more is coming, the last word may still be half a word. */
+function write(text: string, on = false): void {
+  const all = text.split(/\s+/).filter(w => w)
+  if (!on) { stopPen(); wordAt = 0 }
+  words = arriving ? all.slice(0, -1) : all
+  wordAt = Math.min(wordAt, words.length)
+  writing = true
+  if (!pen) dip()
 }
 
-/** Read on while there is more to read, then Close. */
-function paintAnsNext(): void {
-  const more = flowing() ? scrolled < scrollEnd : ansPage < ansPages.length - 1
-  put(ansNext, stoppable() ? 'Stop' : thinking ? 'Wait' : more ? 'Read on' : 'Close')
-}
-
-function answerMore(): void {
-  stopFollow()                                    // a press means "I am reading": do not open the mic on me
-  if (ansNext.get() === 'Stop') {
-    // The one way to cut it short with the mic off. The answer stays, and the mic comes back.
-    if (thinking) { collapse(); return }
-    hush()
-    stopScroll()
-    readDue = 0
-    aloud = ''
-    paintAnsNext()
+function dip(): void {
+  pen = undefined
+  if (route() !== 'answer') { stopPen(); return }
+  if (wordAt >= words.length) {
+    if (arriving) return                         // write() goes on when there is more
+    settle()
+    wrote()
     return
   }
-  if (thinking) {
-    tell('Still thinking…')
-    return
-  }
-  // Goes by what the button says, so a press as it changes never closes a text still being read.
-  if (ansNext.get() === 'Close') { collapse(); return }
-  if (flowing()) {
-    skipAhead()
-    paintAnsNext()
-    return
-  }
-  if (ansPage < ansPages.length - 1) ansPage++
-  if (talking) readDue = Date.now() + readMs(ansPages[ansPage])
-  paintAnswer()
-  autoScroll()
+  const letterMs = penSec() * 1000 / LINE_LETTERS
+  let ms = 0
+  do ms += (words[wordAt++].length + 1) * letterMs
+  while (wordAt < words.length && ms < DRAW_MS)
+  put(ansText, words.slice(0, wordAt).join(' '))
+  follow()
+  awake()                                        // reading is not idling
+  pen = setTimeout(dip, ms)
 }
+
+/** Keeps the line being written in sight. */
+function follow(): void {
+  const lines = paginate(ansText.get(), CHAT_FIT.wrap).length
+  const over = chatWasH.get() + chatSaidH.get() + chatAskedH.get() + lines * CHAT_FIT.px + CHAT.tail - CHAT.view
+  // A little more than reckoned, in case the lens breaks the lines sooner. It stops at the end of the text by itself.
+  const want = over > 0 ? over + lines * 2 : 0
+  if (want <= rise) return
+  if (rise === 0 && wordAt < 6 || scrollStyle !== 'smooth') {      // what came before makes room right away
+    rise = want
+    nudge(() => answerScroller.scrollToEnd({ animated: scrollStyle !== 'lines' }))
+    return
+  }
+  if (lift) clearInterval(lift)
+  lift = setInterval(() => {
+    if (route() !== 'answer' || rise >= want) { if (lift) clearInterval(lift); lift = undefined; return }
+    // A touch faster than the writing, so it is never left behind.
+    const step = CHAT_FIT.px * TICK_MS / (penSec() * 1000) * (want - rise > 1.5 * CHAT_FIT.px ? 2 : 1.15)
+    rise += step
+    nudge(() => answerScroller.scrollBy(step))
+  }, TICK_MS)
+}
+
+/** All of it is up. */
+function settle(): void {
+  stopPen()
+  wordAt = words.length
+  if (ansFull && !thinking) put(ansText, words.join(' '))
+  nudge(() => answerScroller.scrollToEnd({ animated: true }))
+}
+
+const ELSE = /\b(?:any|some)thing else\b[^.?!]*\?\s*$/i
+/** Whether Claude needs an answer, apart from "Anything else?". */
+export function asksBack(text: string): boolean { return text.replace(ELSE, '').includes('?') }
+/** Every reply hands the turn back: with its own question, or with this one. */
+function handBack(text: string): string { return /\?["')\s]*$/.test(text) ? text : `${text.trim()} Anything else?` }
+
+/** The last words of an answer, which stay in sight on the listening screen. */
+function lastPart(text: string): string {
+  const parts = text.match(/[^.?!]+[.?!]+["')]*\s*|[^.?!]+$/g) ?? [text]
+  let out = ''
+  while (parts.length && (out + parts[parts.length - 1]).length <= 88) out = parts.pop()! + out
+  return out.trim() || `…${text.slice(-80)}`
+}
+
+/** The last word is up: a moment later it is the user's turn. */
+function wrote(): void {
+  readDue = Date.now() + reading.gapMs
+  orbTick()
+  // With voice control on, its own mic opens by then. Otherwise this opens one.
+  if (hands || ansHead !== TALK_TITLE || micMode !== 'record') return
+  const my = askRun
+  stopFollow()
+  const open = (): void => {
+    followTimer = undefined
+    if (my !== askRun || route() !== 'answer' || thinking || hands) return
+    if (aloudAt(Date.now())) { followTimer = setTimeout(open, 200); return }      // let it be read out first
+    openFollowUp(lastPart(ansFull))
+  }
+  followTimer = setTimeout(open, reading.gapMs)
+}
+
+let ends: (text: string) => boolean = () => false
+/** voice.ts knows the ways people end a conversation. */
+export function onEnds(test: (text: string) => boolean): void { ends = test }
 
 function pause(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
@@ -3092,12 +3140,13 @@ async function submitAsk(question: string): Promise<void> {
   turn = { q: question, a: '' }
   const my = ++askRun
   thinking = true
-  talking = hands
+  talking = true
   void cancelDictation()
   nav.pop()                                   // leave the dictation screen
   if (!answerUnder) nav.push('answer')
   enter()
   arriving = false
+  askedAt = Date.now()
   showAnswer('Claude is thinking…', '…')
   let title = 'Ask problem'
   let text = ''
@@ -3117,13 +3166,15 @@ async function submitAsk(question: string): Promise<void> {
       if (my !== askRun) return                // closed, or a newer question
       if (now.state !== 'done' && now.state !== 'error' && now.state !== 'idle') {
         if (now.answer.length > seen) {
-          // The first words are up while the rest is still being written. Not too often: each drawing goes over Bluetooth.
+          // The writing starts with the first words, while the rest is still being thought up.
           const first = !arriving
-          if (!arriving) { arriving = true; ansHead = talking ? TALK_TITLE : 'Claude'; put(ansTitle, headline()); orbTick(); mark('first words') }
-          put(ansText, now.answer)
-          if (first && flowing()) nudge(() => answerScroller.scrollTo(chatWasH.get() + chatSaidH.get(), { animated: true }))
+          arriving = true
+          ansHead = TALK_TITLE
+          ansFull = now.answer
+          if (first) { put(ansTitle, headline()); orbTick(); mark('first words') }
+          write(now.answer, !first)
           seen = now.answer.length
-          await pause(400)
+          await pause(150)
           if (my !== askRun) return
         } else await pause(50)
         continue
@@ -3141,7 +3192,9 @@ async function submitAsk(question: string): Promise<void> {
     if (my !== askRun) return
     text = explain(error)
   }
+  let went: boolean | undefined
   if (drafted?.kind === 'go') {
+    went = true                               // what was written so far made way for this
     showAnswer('Looking it up…', drafted.name)
     try {
       const got = await places(drafted.name)
@@ -3150,12 +3203,22 @@ async function submitAsk(question: string): Promise<void> {
       choice = 0
       inMiles = got.miles
       if (choices.length === 0) { text = `I could not find ${drafted.name}. Try the street address.`; drafted = undefined }
+      else if (choices.length === 1 && !tripName()) {
+        // Only one place it can be: off you go. The address is named, so a wrong one is noticed.
+        const to = choices[0]
+        await navStart(to)
+        if (my !== askRun) return
+        void refreshAfterChange()
+        text = `Routing you to ${clip(to.name, 40)}${to.address && to.address !== to.name ? `, ${clip(to.address, 60)}` : ''}.`
+        drafted = undefined
+      }
     } catch (error) {
       if (my !== askRun) return
       text = explain(error)
       drafted = undefined
     }
   }
+  const begun = arriving && title === 'Claude'
   thinking = false
   arriving = false
   mark(title === 'Claude' ? 'answer came' : 'no answer came')
@@ -3163,35 +3226,20 @@ async function submitAsk(question: string): Promise<void> {
     // Claude could tell it was said to someone else: back to what was on screen, without a word.
     screenAt = Date.now()
     ;[turn, past] = was
-    showAnswer(talking ? TALK_TITLE : title, before || 'Go ahead.')
-    stopScroll()
-    readDue = 0                               // it has been read already
+    showAnswer(TALK_TITLE, before || 'Go ahead.', 'whole')      // it has been read already
     awake()
     return
   }
   if (title === 'Claude' && !drafted) { lastAnswer = text.replace(/\s+/g, ' ').trim(); lastAnswerAt = Date.now() }
   screenAt = Date.now()                       // words begun before the answer was up are not a reply to it
-  showAnswer(talking && title === 'Claude' ? TALK_TITLE : title, text)
+  if (title === 'Claude' && !drafted) text = handBack(text)
+  turn.a = text
+  showAnswer(title === 'Claude' ? TALK_TITLE : title, text, drafted ? 'whole' : begun && went === undefined ? 'on' : 'write')
   awake()
   // "Text my wife..." comes back as a draft: put it up with Send and Cancel. Cancel returns here.
   if (drafted && route() === 'answer') {
     offerDraft(drafted)
     if (route() === 'offer') say(`${confirmTitle.get()} ${confirmText.get().replace(/\n/g, ', ')}`)
   } else if (route() === 'answer') say(text)
-  if (drafted) return
-  if (title === 'Claude' && !talking && micMode === 'record' && route() === 'answer' && /\?\s*$/.test(text) && text.length <= 200) {
-    // Claude asked something back: after a moment to read it, the mic opens for the answer.
-    // The question stays up on the listening screen, so there is no need to wait for it to be
-    // read first: waiting only meant the first words were said before the mic was open.
-    const readMs = 600
-    if (followTimer) clearTimeout(followTimer)
-    const open = (): void => {
-      followTimer = undefined
-      if (my !== askRun || route() !== 'answer' || thinking) return
-      if (aloudAt(Date.now())) { followTimer = setTimeout(open, 200); return }      // let the question be read out first
-      openFollowUp(text)
-    }
-    followTimer = setTimeout(open, readMs)
-  }
 }
 

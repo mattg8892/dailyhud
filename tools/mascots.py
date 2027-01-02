@@ -18,7 +18,7 @@ for c in man['characters']:
         if mood=='sleeping': continue
         open(f'{out}/{name}.png','wb').write(fr[0 if mood in('idle','listening') else n//3])
         if mood not in('listening','thinking','speaking'): continue
-        for kind,step in(('smooth',1),('light',2)):
+        for kind,step in(('light',2),):
             pick=fr[::step]; uniq={}; layers=[]; assets=[]; hold=2*step
             for k,b in enumerate(pick):
                 if b not in uniq: uniq[b]=f'f{len(uniq)}'; assets.append({'id':uniq[b],'w':T,'h':T,'u':'','p':'data:image/png;base64,'+base64.b64encode(b).decode(),'e':1})

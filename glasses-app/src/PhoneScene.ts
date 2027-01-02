@@ -114,7 +114,7 @@ export class PhoneScene extends UIScene {
         Space(10),
         Text({ str: voiceHelp }).style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(6),
-        Text({ str: 'It keeps the glasses\' mic open, except while Claude is answering: then the mic is off, and a press of the crown stops the answer. Having it open means their battery will run down faster. What it hears is turned into words on your phone and dropped. Only what follows the wake words is sent to Claude, and then everything said until the conversation ends: with "that is all", or after a minute and a half of quiet.' })
+        Text({ str: 'It keeps the glasses\' mic open, except while Claude is answering: then the mic is off, and a press of the crown closes it. Having it open means their battery will run down faster. What it hears is turned into words on your phone and dropped. Only what follows the wake words is sent to Claude, and then everything said until the conversation ends: with "that is all", or after a minute and a half of quiet.' })
           .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'Home screen' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),
@@ -172,7 +172,7 @@ export class PhoneScene extends UIScene {
         Space(8),
         Action('Show the scroll test on the glasses', 'secondary', () => scrollTest()),
         Space(6),
-        Text({ str: 'Slide left for faster, right for slower. All the way left turns it off. A change restarts whatever long text is on the glasses from the top.' })
+        Text({ str: 'Also how fast Claude\'s answers write themselves out. Slide left for faster, right for slower. All the way left turns it off. A change restarts whatever long text is on the glasses from the top.' })
           .style({ width: FULL, fontSize: 13, textColor: 0xa0a0a0 }),
         Space(20),
         Text({ str: 'Text messages on the glasses' }).style({ width: FULL, fontSize: 14, textColor: 0xa0a0a0 }),

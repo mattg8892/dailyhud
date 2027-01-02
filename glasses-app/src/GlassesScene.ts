@@ -1,6 +1,6 @@
 import { Column, Dimension, ForEach, Image, Lottie, KeyEvent, Navigation, Row, Scroll, Space, Stack, Text, UIScene, type InputEvent, type ScrollController, type State, type UI } from 'rapp'
 import {
-  BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansNext, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmScroller, confirmText, confirmTitle, offerScroller,
+  BLACK, GREEN, alertScroller, answerScroller, dictScroller, inboxScroller, ansText, ansTitle, bellCount, bellOn, builtInFocus, calText, calTitle, callWho, cancelDictation, cardFont, cardFrame, cardLeft, cardLines, cardLong, cardScroller, cardShort, cardWho, confirmScroller, confirmText, confirmTitle, offerScroller,
   confirmYes, cornerLine, homeLine, offerAgain, dashText, navArrow, navArrowOn, navDistance, navRoad, orbOn, orbScale, ring1, ring2, ring3, textOn, tilePeople, tileTasks, tileTexts, tileToday, tileTomorrow, dictStatus, dictText, enter, inboxFont, inboxText, inboxTitle, moveHighlight, nav,
   nextLabel, peek, peopleText, peopleTitle, press, replyText, replyTitle, rings, run, taskText, taskTitle, useLabel, type Route,
 } from './model'
@@ -535,6 +535,7 @@ function ChatBox(): UI {
       Text({ str: chatSaid, maxLines: 3 }).style({ width: 354, height: chatSaidH, fontSize: 20, textColor: DIM }),
       Text({ str: chatAsked, maxLines: 2, align: 'end' }).style({ width: 354, height: chatAskedH, fontSize: 20, textColor: DIM }),
       Text({ str: ansText }).style({ width: 354, fontSize: 22, textColor: readTone }),
+      Space(CHAT.tail),
     ]).style({ width: 354 }),
   ]).style({ width: 354, height: CHAT.view, focusable: false })
 }
@@ -558,7 +559,7 @@ function Helper(): UI {
   ]).style({ width: 124, height: 124, translateX: 10, translateY: 40 })
 }
 
-// Claude's answer. "Reply" stays in the same conversation.
+// Claude's answer. Done closes it; "Ask more" stays in the same conversation.
 function Answer(): UI {
   return Column({}, [
     Titled(ansTitle),
@@ -572,12 +573,10 @@ function Answer(): UI {
     ]),
     Space(2),
     Row({ align: 'center' }, [
-      Space(150),                                  // centered under the box
-      Key('answer', 0, ansNext, 108, 18, 30),
+      Space(208),                                  // centered under the box
+      Key('answer', 0, 'Done', 108, 18, 30),
       Space(8),
-      Key('answer', 1, 'Reply', 108, 18, 30),
-      Space(8),
-      Key('answer', 2, 'Back', 108, 18, 30),
+      Key('answer', 1, 'Ask more', 108, 18, 30),
     ]),
   ]).theme({ textColor: GREEN }).style(SCREEN)
 }

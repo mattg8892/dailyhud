@@ -6,7 +6,7 @@
 // Whatever is heard is turned into words on the phone itself. Only what follows "Hey Claude" (or an answer
 // to Claude's own question) goes on to Claude; everything else is dropped on the spot.
 import { state, storage } from 'rapp'
-import { aloudAt, collapse, confirmTitle, confirmYes, deaf, flash, hush, micBusy, onEarFinish, run, screen, screenSince, setHands, spoken, type Route } from './model'
+import { aloudAt, collapse, confirmTitle, confirmYes, deaf, flash, hush, micBusy, onEarFinish, onEnds, run, screen, screenSince, setHands, spoken, type Route } from './model'
 import { mark, plainError } from './blackbox'
 import { keepMic, liveWords, openEar, QUIET_MS, wordsIn, type Speech, type Words } from './recorder'
 
@@ -234,7 +234,7 @@ export function yesTo(text: string): { yes: boolean; last: boolean } {
   return { yes: false, last: false }
 }
 const SEND = /^((yes|yeah|ok|okay) )?send( it| that| the text| message)?$/
-const NO = /^(no|nope|no thanks|cancel|cancel it|cancel that|canceled|cancelled|council|counsel|stop|dont|dont send( it)?|never ?mind|forget it)$/
+const NO = /^(no|nope|nah|no thank you|no thanks|cancel|cancel it|cancel that|canceled|cancelled|council|counsel|stop|dont|dont send( it)?|never ?mind|forget it)$/
 const AGAIN = /^(retry|re try|retries|retried|redo|again|try again|start over|redo it|say it again)$/
 const BACK = /^(go )?back$/
 const CLOSE = /^(close|close it|close that|exit|dismiss|go away|hide|clear|done|clock|home|go home)$/
@@ -252,7 +252,7 @@ const BUTTONS: Partial<Record<Route, Array<[RegExp, number | Act]>>> = {
   dictate: [[SEND, 0], [YES, 0], [/^(add|add it|ask|ask it)$/, 0], [AGAIN, 1], [NO, 2], [BACK, 2]],
   confirm: [[YES, 0], [SEND, 0], [/^(complete|complete it|end|end it|end directions|call|call them|call (him|her))$/, 0], [NO, 1], [BACK, 1]],
   offer: [[YES, 0], [SEND, 0], [/^(call|call them|call (him|her)|add it|end|end it|go|take me there|start)$/, 0], [AGAIN, 1], [NEXT, 1], [NO, 2], [BACK, 2]],
-  answer: [[/^(read on|keep going|continue|go on|more|next)$/, () => { if (spoken.moreToRead()) run('answer', 0) }], [/^(reply|follow up|follow up question|ask again|another question)$/, 1], [BACK, 2]],
+  answer: [[CLOSE, 0], [BACK, 0], [/^(ask more|ask|reply|follow up|follow up question|ask again|another question)$/, 1]],
   people: [[NEXT, 0], [/^(text|text them|text (him|her)|message)$/, 1], [/^(call|call them|call (him|her))$/, 2], [BACK, 3]],
   dash: [[BACK, 6]],
 }
@@ -329,7 +329,7 @@ const LEAVE = /^(close|close it|close that|exit|dismiss|cancel|stop|never ?mind|
 function reply(text: string, here: Route, asked: boolean): Act | undefined {
   const t = tidy(text)
   if (LEAVE.test(t) && here === 'answer') return () => spoken.done()
-  if (here === 'answer' && /^((go )?back|read on|reply|follow up)$/.test(t)) return command(text, here)
+  if (here === 'answer' && /^((go )?back|ask more|reply|follow up|done)$/.test(t)) return command(text, here)
   // Claude asked something: "tomorrow", "no" and "yes" are the answer to it, not commands.
   if (asked) return t ? () => spoken.ask(text.trim()) : undefined
   const act = here === 'answer' && NO.test(t) ? () => spoken.done() : command(text, here)
@@ -573,6 +573,7 @@ function settle(t: Take, text: string): void {
   ours(rest, t.s, screen())
 }
 
+onEnds(isAll)
 onEarFinish(() => { if (cur) finish(cur); else spoken.earClose() })
 
 async function open(): Promise<void> {

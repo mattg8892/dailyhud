@@ -8,9 +8,9 @@ import { lottieController, state, storage, type LottieController, type State } f
 import { mark } from './blackbox'
 
 export const WHO = ['Robot', 'Ghost', 'Alien', 'Spirit', 'Orb'] as const
-export const MOTIONS = ['Smooth', 'Light', 'Still'] as const
+export const MOTIONS = ['Light', 'Still'] as const
 const ORB = 4
-const STILL = 2
+const STILL = 1
 export type Mood = 'idle' | 'listening' | 'thinking' | 'speaking' | 'happy'
 const MOVING: Mood[] = ['listening', 'thinking', 'speaking']
 
@@ -48,12 +48,12 @@ export function isOrb(): boolean { return who === ORB }
 
 function label(): void {
   WHO.forEach((w, i) => put(whoLabels[i], i === who ? `✓  ${w}` : w))
-  put(motionLabel, `Movement: ${MOTIONS[how].toLowerCase()}${how === 1 ? ' (half the pictures)' : how === STILL ? ' (a picture, no movement)' : ''}`)
+  put(motionLabel, `Movement: ${MOTIONS[how].toLowerCase()}${how === STILL ? ' (a picture, no movement)' : ''}`)
   const ready = list.filter(m => m.state === 'ready')
   const lost = list.filter(m => m.state === 'failed').map(m => m.mood).filter(m => !ready.some(r => r.mood === m))
   put(helperStatus, who === ORB ? 'The orb moves with your voice.'
     : how === STILL ? 'Pictures only: nothing to load.'
-    : `On the glasses: ${ready.length} of ${MOVING.length} animations ready${ready.some(r => /-light\./.test(r.file)) && how === 0 ? ', some in light' : ''}${lost.length ? `. Will not play: ${lost.join(', ')}` : ''}.`)
+    : `On the glasses: ${ready.length} of ${MOVING.length} animations ready${lost.length ? `. Will not play: ${lost.join(', ')}` : ''}.`)
 }
 label()
 
@@ -71,7 +71,7 @@ export function setWho(i: number): void {
   void storage.set('helperWho', WHO[i]).catch(() => undefined)
   again()
 }
-/** The phone-page button: smooth, light, still. */
+/** The phone-page button: light or still. */
 export function nextMotion(): void {
   how = (how + 1) % MOTIONS.length
   void storage.set('helperMotion', MOTIONS[how]).catch(() => undefined)
@@ -99,11 +99,11 @@ function next(my: number): void {
   if (my !== round) return
   const todo = MOVING.find(m => !list.some(x => x.mood === m))
   if (!todo) return
-  load(my, todo, how === 0 ? 'smooth' : 'light')
+  load(my, todo)
 }
 
-function load(my: number, which: Mood, kind: 'smooth' | 'light'): void {
-  const file = `@h-${name()}-${which}-${kind}.json`
+function load(my: number, which: Mood): void {
+  const file = `@h-${name()}-${which}-light.json`
   const motion: Motion = { key: `${my}-${file}`, file, mood: which, lit: state(0), control: lottieController(), state: 'loading' }
   list = [...list, motion]
   motions.set(list)
@@ -130,12 +130,8 @@ export function motionFails(motion: Motion, why: string): void {
   mark(`helper ${motion.mood} will not play: ${why}`)
   paint()
   if (patience) clearTimeout(patience)
-  // Too much for these glasses: the lighter one may do. The one that failed is taken off.
-  const light = /-smooth\./.test(motion.file)
-  patience = setTimeout(() => {
-    if (my !== round) return
-    if (light) { list = list.filter(m => m !== motion); load(my, motion.mood, 'light') } else next(my)
-  }, pace.nextMs)
+  // The still picture stands in for it. On to the next.
+  patience = setTimeout(() => next(my), pace.nextMs)
   label()
 }
 

@@ -148,6 +148,7 @@ export const tileTasks = state('–')
 export const counts = ['0', '–', '–', '', '–', '–', ''].map(c => state(c))
 export const strips = ['Texts', 'Today', 'Tmrw', 'Claude', 'People', 'Tasks', '×'].map(c => state(c))
 export const tones = [0, 1, 2, 3, 4, 5, 6].map(() => state(0x2ea646))
+export const iconLit = [0, 1, 2, 3, 4, 5, 6].map(() => state(0.6))   // the small icons on the chat home
 export const dashTime = state('')           // "7:46", for the big clock
 export const dashDate = state('')           // the rest of the top line
 /** The roomy preview. Two texts use the four parts; anything else is a heading and up to five lines. */
@@ -207,9 +208,6 @@ export const confirmText = state('')
 
 export const GREEN = 0x44ff66
 export const BLACK = 0x000000
-const COUNT: Record<Route, number> = {
-  home: 1, dash: 7, inbox: 5, reply: 3, dictate: 3, confirm: 2, tasks: 4, calendar: 1, call: 3, answer: 3, people: 4, offer: 3, card: 2, alert: 1,
-}
 
 function ringSet(n: number): State<number>[] {
   const out: State<number>[] = []
@@ -220,9 +218,38 @@ function ringSet(n: number): State<number>[] {
 /** Outline color of each button, by screen. Green on the highlighted one. */
 export const rings: Record<Route, State<number>[]> = {
   people: ringSet(4), offer: ringSet(3),
-  card: ringSet(2), alert: ringSet(1), home: ringSet(1), dash: ringSet(7), inbox: ringSet(5), reply: ringSet(3), dictate: ringSet(3),
-  confirm: ringSet(2), tasks: ringSet(4), calendar: ringSet(1), call: ringSet(3), answer: ringSet(3),
+  card: ringSet(2), alert: ringSet(1), home: ringSet(1), dash: ringSet(7), inbox: ringSet(6), reply: ringSet(3), dictate: ringSet(3),
+  confirm: ringSet(2), tasks: ringSet(4), calendar: ringSet(2), call: ringSet(3), answer: ringSet(3),
 }
+// ---- Only the buttons that make sense -----------------------------------------------------
+//
+// Some screens leave out buttons that would do nothing: Next with a single text, Done with nothing there.
+// One that is left out takes no room, and the crown passes it by.
+export const WIDTHS: Partial<Record<Route, number>> = { inbox: 62, tasks: 92, calendar: 108, people: 92 }
+const perButton = (value: (screen: Route) => number): Partial<Record<Route, State<number>[]>> => {
+  const out: Partial<Record<Route, State<number>[]>> = {}
+  for (const screen of Object.keys(WIDTHS) as Route[]) out[screen] = rings[screen].map(() => state(value(screen)))
+  return out
+}
+/** How much room each button has right now, 0 when it is left out, and whether it is lit. */
+export const room = perButton(screen => WIDTHS[screen] ?? 0)
+export const shows = perButton(() => 1)
+const offered: Partial<Record<Route, number[]>> = {}
+
+/** The buttons of a screen in the order the crown goes through them. */
+function orderOf(screen: Route): number[] {
+  if (screen === 'dash') return DASH_STYLES[dashStyle].order
+  return offered[screen] ?? rings[screen].map((_, i) => i)
+}
+
+/** Says which buttons a screen has now. If the highlighted one went away, the first one takes over. */
+function buttons(screen: Route, which: number[]): void {
+  offered[screen] = which
+  room[screen]?.forEach((w, i) => put(w, which.includes(i) ? WIDTHS[screen] ?? 0 : 0))
+  shows[screen]?.forEach((w, i) => put(w, which.includes(i) ? 1 : 0))
+  if (route() === screen && !which.includes(selected)) { selected = which[0]; mainButton = which[0]; paint() }
+}
+
 /** True when the glasses' built-in focus drives the buttons instead of this app's highlight. */
 export const builtInFocus = state(false)
 export const crownStatus = state('Highlight mode: this app moves the highlight.')
@@ -238,11 +265,14 @@ function paint(): void {
   }
   if (here !== 'dash') return
   tones.forEach((tone, i) => put(tone, builtInFocus.get() || i === selected ? GREEN : 0x2ea646))
+  iconLit.forEach((x, i) => put(x, builtInFocus.get() || i === selected ? 1 : 0.6))
   showPreview()
 }
 
 /** Call after any change of screen: the highlight starts on the first (main) button. */
-export function enter(start = 0): void {
+export function enter(first?: number): void {
+  const all = orderOf(route())
+  const start = first !== undefined && all.includes(first) ? first : all[0]
   mark(`screen: ${route()}`)
   screenAt = Date.now()
   selected = start
@@ -256,11 +286,8 @@ export function moveHighlight(step: 1 | -1): void {
   if (route() === 'home' && tripName()) { askEndTrip(); return }
   if (onCard()) holdCard()
   awake()
-  const n = COUNT[route()]
-  if (route() === 'dash') {                        // the crown follows the order on screen
-    const order = DASH_STYLES[dashStyle].order
-    selected = order[(order.indexOf(selected) + step + n) % n]
-  } else selected = (selected + step + n) % n
+  const all = orderOf(route())                     // the crown follows the order on screen
+  selected = all[(Math.max(0, all.indexOf(selected)) + step + all.length) % all.length]
   paint()
 }
 
@@ -272,9 +299,9 @@ const ACTIONS: Record<Route, Array<() => void>> = {
   // Next is the main button, so a stray press never texts or calls anyone.
   people: [() => nextPerson(), () => textTo(), () => askCall(), () => back()],
   answer: [() => answerMore(), () => openAsk(), () => back()],
-  inbox: [() => openDictation(), () => openQuick(), () => nextMessage(), () => { void ignoreCurrent() }, () => back()],
+  inbox: [() => openDictation(), () => openQuick(), () => nextMessage(), () => { void ignoreCurrent() }, () => back(), () => openPeople()],
   tasks: [() => nextTask(), () => newTask(), () => askComplete(), () => back()],
-  calendar: [() => back()],
+  calendar: [() => moreEvents(), () => back()],
   call: [() => leaveCall(), () => { void actOnCall('answer') }, () => { void actOnCall('decline') }],
   reply: [() => useCanned(), () => nextCanned(), () => back()],
   // Retry puts the highlight back on the first button, so the next press is Done, not Retry again.
@@ -287,6 +314,7 @@ const ACTIONS: Record<Route, Array<() => void>> = {
 /** Runs a button. */
 export function run(screen: Route, i: number): void {
   stopFollow()                                    // a press takes over from any spoken answer being waited for
+  if (screen === 'dash' && route() === 'dash') dashAt = i
   ACTIONS[screen][i]?.()
 }
 
@@ -334,7 +362,9 @@ function openDash(): void {
   showHome()
   showDash()
   nav.push('dash')
+  dashAt = 3
   enter(3)
+  glad = Date.now() + 2000
 }
 
 // ---- Dashboard styles ------------------------------------------------------------
@@ -346,8 +376,12 @@ export const DASH_STYLES = [
   { name: 'HUD frame', order: LIST_ORDER },
   { name: 'Claude first', order: LIST_ORDER },
   { name: 'Classic', order: [0, 1, 2, 3, 4, 5, 6] },
+  { name: 'Chat', order: [3, 0, 1, 5, 6] },       // Talk, Texts, Events, Tasks, Close
 ]
-let dashStyle = 0
+export const CHAT_HOME = 5
+let dashAt = 3                    // the item last opened, so that Back returns to it
+let glad = 0                      // the character is happy to see you until then
+let dashStyle = CHAT_HOME
 export const dashStyleLabels = DASH_STYLES.map(s => state(s.name))
 export function dashStyleNow(): number { return dashStyle }
 
@@ -359,7 +393,13 @@ paintStyles()
 export async function loadDashStyle(): Promise<void> {
   const saved = await storage.get('dashStyle')
   const at = DASH_STYLES.findIndex(s => s.name === saved)
-  if (at >= 0) dashStyle = at
+  // The chat home came later: everyone starts on it once, and any other can be picked after that.
+  const met = await storage.get('chatHome') === true
+  if (met && at >= 0) dashStyle = at
+  if (!met) {
+    await storage.set('chatHome', true)
+    await storage.set('dashStyle', DASH_STYLES[dashStyle].name)
+  }
   paintStyles()
 }
 
@@ -370,6 +410,51 @@ export function setDashStyle(i: number): void {
   void storage.set('dashStyle', DASH_STYLES[i].name).catch(() => undefined)
   if (route() === 'dash') collapse()
   if (route() === 'home' && !tripName()) openDash()
+}
+
+/** A heading and up to four lines for the box on the chat home: what matters now, or a look at the highlighted icon. */
+export const chatHead = state('')
+export const chatBody = state('')
+const HOME_WRAP = 30
+
+/** At most this many lines, with an ellipsis when there was more. */
+function cut(text: string, lines: number): string {
+  const all = paginate(text, HOME_WRAP)
+  if (all.length <= lines) return all.join('\n')
+  return [...all.slice(0, lines - 1), `${`${all[lines - 1]} ${all[lines]}`.slice(0, HOME_WRAP - 1).trimEnd()}…`].join('\n')
+}
+
+function showChatHome(): void {
+  const list = (head: string, lines: string[]): void => {
+    put(chatHead, head)
+    put(chatBody, (lines.length > 4 ? [...lines.slice(0, 3), `and ${lines.length - 3} more`] : lines).map(l => cut(l, 1)).join('\n'))
+  }
+  const events = eventsOn('today')
+  const t = info.today
+  const many = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+  if (selected === 0) {
+    const two = messages.slice(0, 2)
+    if (two.length === 0) { list('Texts', ['No texts waiting.', 'Press to write one.']); return }
+    put(chatHead, `${many(messages.length, 'text')}  ·  press to open`)
+    put(chatBody, two.map(m => cut(`${m.who}: ${m.text}`, two.length === 1 ? 4 : 2)).join('\n'))
+  } else if (selected === 1) {
+    list(events?.length ? `${many(events.length, 'event')} today  ·  press to open` : 'Today', !events ? ['Allow the calendar', 'in the phone app.'] : events.length ? events : ['Nothing left today.'])
+  } else if (selected === 5) {
+    list(t.tasks.length ? `${many(t.open ?? t.tasks.length, 'task')}  ·  press to open` : 'Tasks', t.tasks.length ? t.tasks.map(x => `${x.urgent ? '! ' : ''}${x.title}`) : ['Nothing open.', 'Press to add one.'])
+  } else if (selected === 6) list('Close', ['Back to the clock.'])
+  else {
+    const h = new Date().getHours()
+    const lines: string[] = []
+    if (!info.full || t.state !== 'ok') lines.push(cut(dashText.get().split('\n')[0], 2))
+    if (info.missed.length) lines.push(cut(`Missed call: ${info.missed[info.missed.length - 1]}`, 1))
+    const first = t.tasks.find(x => x.urgent) ?? t.tasks[0]
+    const later = [events?.length ? cut(`Next: ${events[0]}`, 1) : '', first ? cut(`${first.urgent ? 'Urgent' : 'To do'}: ${first.title}`, 1) : ''].filter(x => x)
+    // A text gets the room that is left.
+    if (messages.length) lines.push(cut(`${messages[0].who}: ${messages[0].text}`, Math.max(1, 4 - lines.length - later.length)))
+    lines.push(...later)
+    put(chatHead, h < 4 ? 'Hello, night owl' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening')
+    put(chatBody, lines.length ? lines.join('\n').split('\n').slice(0, 4).join('\n') : 'Nothing waiting for you.\nPress and talk to me.')
+  }
 }
 
 let lastAnswer = ''               // what Claude last said, shown on the dashboard for ten minutes
@@ -383,6 +468,7 @@ function clockOf(ms: number): string {
 
 /** Fills the previews for the highlighted item. Turning the crown only looks: nothing opens. */
 function showPreview(): void {
+  if (dashStyle === CHAT_HOME) { showChatHome(); return }
   let head = ''
   let lines: string[] = []           // for the list face, already cut to fit one line each
   let body: string | undefined       // running text instead of lines
@@ -441,10 +527,6 @@ function showPreview(): void {
 }
 
 function openTexts(): void {
-  if (messages.length === 0) {
-    tell('No texts waiting')
-    return
-  }
   index = 0
   page = 0
   showInbox()
@@ -595,12 +677,14 @@ let taskIndex = 0
 function showTasks(): void {
   const tasks = info.today.tasks
   if (tasks.length === 0) {
+    buttons('tasks', [1, 3])
     put(taskTitle, 'Tasks')
     put(taskText, info.today.state === 'ok' ? 'Nothing open. Press New and say one, or type one in the phone app.' : (info.today.problem || 'Connecting to the phone app…'))
     return
   }
   if (taskIndex >= tasks.length) taskIndex = 0
   const task = tasks[taskIndex]
+  buttons('tasks', tasks.length > 1 ? [0, 2, 1, 3] : [2, 1, 3])
   put(taskTitle, `Tasks  (${taskIndex + 1} of ${tasks.length})${task.label ? `  ·  ${task.label}` : ''}`)
   put(taskText, task.title)
 }
@@ -660,14 +744,15 @@ function person(): { id: string; name: string } | undefined {
 
 function showPeople(): void {
   const who = person()
+  buttons('people', !who ? [3] : info.people.list.length > 1 ? [1, 0, 2, 3] : [1, 2, 3])
   if (!who) {
-    put(peopleTitle, 'People')
+    put(peopleTitle, 'New text')
     put(peopleText, !info.full ? 'Update the DailyHUD phone app to use quick contacts.'
       : !info.people.allowed ? 'Open DailyHUD on the phone and tap "Allow contacts".'
       : 'Star people as Favorites in your Contacts app and they show up here.')
     return
   }
-  put(peopleTitle, `People  (${personIndex + 1} of ${info.people.list.length})`)
+  put(peopleTitle, `New text to  (${personIndex + 1} of ${info.people.list.length})`)
   put(peopleText, who.name)
 }
 
@@ -824,8 +909,13 @@ export function demoHelper(): void {
 
 /** What the character is up to on this screen. */
 function moodFor(here: Route, hearing: boolean, working: boolean): Mood | undefined {
-  if (here === 'dictate') return hearing ? 'listening' : working ? 'thinking' : undefined
-  if (here !== 'answer') return undefined
+  if (here === 'dictate') return hearing ? 'listening' : working ? 'thinking' : 'idle'
+  if (here === 'dash') return dashStyle !== CHAT_HOME ? undefined : Date.now() < glad ? 'happy' : 'idle'
+  if (here === 'home') return undefined
+  // It is the one telling you: it talks at first, and for as long as a long text keeps moving.
+  if (here === 'card' || here === 'alert') return Date.now() < telling || cardMover !== undefined ? 'speaking' : 'idle'
+  if (here === 'call') return 'speaking'
+  if (here !== 'answer') return 'idle'
   if (ansHead === 'Your helper') return demoAt ? DEMO[Math.min(DEMO.length - 1, Math.floor((Date.now() - demoAt) / DEMO_MS))] : 'idle'
   if (working) return 'thinking'
   if (Date.now() < happyUntil) return 'happy'
@@ -1079,6 +1169,8 @@ async function addDictatedTask(text: string): Promise<void> {
 // ---- Calendar -----------------------------------------------------------------
 
 let calDay: 'today' | 'tomorrow' = 'today'
+let calPage = 0
+const CAL_LINES = 5
 
 /** One day's events, or undefined when the calendar is not shared (or the phone app is an old one). */
 function eventsOn(day: 'today' | 'tomorrow'): string[] | undefined {
@@ -1088,21 +1180,26 @@ function eventsOn(day: 'today' | 'tomorrow'): string[] | undefined {
 function showCalendar(): void {
   const name = calDay === 'today' ? 'Today' : 'Tomorrow'
   const events = eventsOn(calDay)
+  const pagesOf = Math.max(1, Math.ceil((events?.length ?? 0) / CAL_LINES))
+  if (calPage >= pagesOf) calPage = 0
+  buttons('calendar', pagesOf > 1 ? [0, 1] : [1])
   put(calTitle, events && events.length > 0 ? `${name}  (${events.length})` : name)
   if (!info.calendar.allowed) put(calText, 'Open DailyHUD on the phone, go to Setup, and tap "Allow calendar".')
   else if (!events) put(calText, 'Update the DailyHUD phone app to see your calendar.')
   else if (events.length === 0) put(calText, calDay === 'today' ? 'Nothing left on your calendar today.' : 'Nothing on your calendar tomorrow.')
   else {
-    // Four lines fit. When there are more events than that, the last line says how many.
-    const shown = events.length > 4 ? events.slice(0, 3) : events
-    const lines = shown.map(e => clip(e, 44))
-    if (events.length > 4) lines.push(`and ${events.length - 3} more`)
-    put(calText, lines.join('\n'))
+    put(calText, events.slice(calPage * CAL_LINES, (calPage + 1) * CAL_LINES).map(e => clip(e, HOME_WRAP)).join('\n'))
   }
+}
+
+function moreEvents(): void {
+  calPage++                                        // past the last page it starts over
+  showCalendar()
 }
 
 function openCalendar(day: 'today' | 'tomorrow'): void {
   calDay = day
+  calPage = 0
   showCalendar()
   nav.push('calendar')
   enter()
@@ -1269,6 +1366,7 @@ let leaving = false              // it is only waiting to go away
 let cardTimer: ReturnType<typeof setTimeout> | undefined
 let cardMover: ReturnType<typeof setInterval> | undefined
 let flasher: ReturnType<typeof setInterval> | undefined
+let telling = 0                  // the character is telling the news until then
 export const cardWho = state('')
 /** The words, in one of two places: standing still in the middle of the box, or in the moving area. */
 export const cardShort = state('')
@@ -1344,8 +1442,10 @@ function showCard(m: Shown): void {
   put(cardShort, still ? text : '')
   put(cardLong, still ? '' : text)
   put(cardFrame, 1)
+  telling = Date.now() + 6000
   nav.push(m.alert ? 'alert' : 'card')
   enter()
+  orbTick()
   const box = m.alert ? alertScroller : cardScroller
   nudge(() => box.scrollTo(0))
 
@@ -1473,7 +1573,7 @@ function applyCrownMode(on: boolean): void {
 function back(): void {
   stopFollow()
   nav.pop()
-  enter()
+  enter(route() === 'dash' ? dashAt : undefined)
   autoScroll(true)
   if (route() === 'answer') paintAnsNext()
 }
@@ -1513,8 +1613,8 @@ let pagedFor = ''
 //   lines:  it jumps up one line at a time
 // With the pace set to off, long text is shown a page at a time and the More button turns the page.
 
-const LINE_CHARS = PAGE_CHARS / 3      // one line of the three that fit, when this app breaks the lines
-const WRAP_CHARS = 31                  // about how much the lens fits on a line when it wraps the text itself
+const LINE_CHARS = 18                  // one line, when this app breaks the lines
+const WRAP_CHARS = 21                  // about how much the lens fits on a line when it wraps the text itself
 const LINE_PX = 37                     // height of one line of body text
 const TICK_MS = 125                    // smooth style: eight small moves a second
 export const SCROLL_MAX = 16           // slider steps of half a second: 0 is off, 16 is 8 s per line
@@ -1531,24 +1631,26 @@ const TEXT_START = 4                   // 32
 export const textSteps = state(TEXT_START)
 export const textLabel = state('')
 export const cardFont = state(32)
-export const cardLines = state(2)
+export const cardLines = state(3)
 export const inboxFont = state(28)
 
 // Answers, in the box beside the character. What was said before them is a size smaller, and dim.
 const CHAT_FIT: Fit = { wrap: 27, safe: 24, px: 29, lines: 4 }
 export const CHAT = { view: 134, small: 27 }
 const SMALL_WRAP = 28
+// Your own words, and questions to confirm, in the same box.
+const CHECK_FIT: Fit = { wrap: 24, safe: 22, px: 32, lines: 4 }
 
 function cardFit(): Fit {
   const f = cardFont.get()
   const px = Math.round(42 * f / 32)
-  return { wrap: Math.floor(24 * 32 / f), safe: Math.floor(20 * 32 / f), px, lines: Math.max(1, Math.floor(84 / px)) }
+  return { wrap: Math.floor(18 * 32 / f), safe: Math.floor(16 * 32 / f), px, lines: Math.max(1, Math.floor(126 / px)) }
 }
 
 function inboxFit(): Fit {
   const f = inboxFont.get()
   const px = Math.round(LINE_PX * f / 28)
-  return { wrap: Math.floor(WRAP_CHARS * 28 / f), safe: Math.floor(LINE_CHARS * 28 / f), px, lines: Math.max(1, Math.floor(112 / px)) }
+  return { wrap: Math.floor(WRAP_CHARS * 28 / f), safe: Math.floor(LINE_CHARS * 28 / f), px, lines: Math.max(1, Math.floor(CHAT.view / px)) }
 }
 
 // The lens font comes in one thickness only. "Soft" is the same letters with less light: they glow less, so they look finer.
@@ -1831,8 +1933,9 @@ function clearPaging(): void {
 function showInbox(): void {
   if (messages.length === 0) {
     clearPaging()
-    put(inboxTitle, 'No messages')
-    put(inboxText, 'New texts show up here while their notification is on your phone.')
+    buttons('inbox', [5, 4])
+    put(inboxTitle, 'Texts')
+    put(inboxText, 'No texts waiting.')
     return
   }
   if (index >= messages.length) index = 0
@@ -1852,6 +1955,9 @@ function showInbox(): void {
   if (page < pages.length - 1) put(nextLabel, 'More')
   else if (messages.length > 1) put(nextLabel, 'Next')
   else put(nextLabel, pages.length > 1 ? 'Top' : 'Next')
+  // Several, or a long one: then there is a next. One that glides by itself can still be moved along.
+  const long = pages.length > 1 || (flowing() && paginate(m.text, inboxFit().wrap).length > inboxFit().lines)
+  buttons('inbox', messages.length > 1 || long ? [0, 1, 2, 3, 5, 4] : [0, 1, 3, 5, 4])
 }
 
 let refreshing = false
@@ -1908,8 +2014,6 @@ async function refreshOnce(): Promise<void> {
         else if (here === 'tasks') showTasks()
         else if (here === 'calendar') showCalendar()
         else if (here === 'people') showPeople()
-        // The last text was handled somewhere else (on the phone, say): back to the dashboard.
-        else if (here === 'inbox' && messages.length === 0) back()
       },
     ]
     let trouble = ''
@@ -1958,7 +2062,7 @@ async function ignoreCurrent(): Promise<void> {
   }
   try {
     await ignoreMessage(m.key)
-    tell('Ignored. Still on your phone.')
+    tell('Done. Still on your phone.')
     index = 0
     await refresh()
     if (route() === 'inbox') enter()
@@ -2116,7 +2220,7 @@ export function screen(): Route { return route() }
 function fromDash(open: () => void): void { collapse(); openDash(); open() }
 
 /** The end of what has been said so far, as much as fits beside the orb. */
-function lastWords(words: string): string { return words.length > 108 ? `…${words.slice(-107)}` : words }
+function lastWords(words: string): string { return words.length > 88 ? `…${words.slice(-87)}` : words }
 
 // Words on the lens while the mic is open share the Bluetooth link with the sound itself, and too much drawing
 // used to cut the sound up. So they are drawn a couple of times a second at most, always the newest.
@@ -2293,11 +2397,11 @@ export const offerScroller: ScrollController = scrollController()
 function reviewScroll(text: string, box: ScrollController, up: () => boolean): void {
   stopReviewScroll()
   nudge(() => box.scrollTo(0))
-  const lines = text.split('\n').reduce((n, part) => n + paginate(part, WRAP_CHARS).length, 0)
-  const end = Math.max(0, lines - 3) * LINE_PX
+  const lines = text.split('\n').reduce((n, part) => n + paginate(part, CHECK_FIT.wrap).length, 0)
+  const end = Math.max(0, lines - CHECK_FIT.lines) * CHECK_FIT.px
   if (end <= 0) return
   const sec = scrollSec() > 0 ? scrollSec() : CHECK_SEC
-  const step = LINE_PX * TICK_MS / (sec * 1000)
+  const step = CHECK_FIT.px * TICK_MS / (sec * 1000)
   let times = 0
   const pass = (): void => {
     revTimer = undefined
@@ -2320,8 +2424,8 @@ function reviewScroll(text: string, box: ScrollController, up: () => boolean): v
       }, CHECK_REST_MS)
     }, TICK_MS)
   }
-  // Three unread lines are up first, so it rests three lines' worth before moving.
-  const rest = (): void => { revTimer = setTimeout(pass, 3 * sec * 1000) }
+  // The first lines are up already, so it rests that long before moving.
+  const rest = (): void => { revTimer = setTimeout(pass, CHECK_FIT.lines * sec * 1000) }
   rest()
 }
 

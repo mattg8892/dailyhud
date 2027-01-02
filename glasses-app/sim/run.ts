@@ -61,10 +61,10 @@ const tests: Array<[string, () => Promise<void>]> = [
     m.run('dash', 1); assert.equal(at(), 'calendar'); assert.equal(m.calTitle.get(), 'Today  (1)'); m.press(); assert.equal(at(), 'dash')
     m.run('dash', 2); assert.equal(m.calTitle.get(), 'Tomorrow  (2)'); assert.match(m.calText.get(), /Trash day\n10:30 AM\s+Brunch/); m.press()
     phone.today = []; phone.tomorrow = ['1', '2', '3', '4', '5'].map(n => `${n}:00 PM  Event ${n}`); await m.refresh(); assert.equal(m.tileToday.get(), '–'); assert.match(m.dashText.get(), /Tomorrow: 1:00 PM/)
-    m.run('dash', 1); assert.equal(m.calText.get(), 'Nothing left on your calendar today.'); m.press(); m.run('dash', 2); assert.match(m.calText.get(), /Event 3\nand 2 more$/); phone.today = ['3:00 PM  Dentist']
+    m.run('dash', 1); assert.equal(m.calText.get(), 'Nothing left on your calendar today.'); m.press(); m.run('dash', 2); assert.match(m.calText.get(), /Event 4\n5:00 PM\s+Event 5$/); phone.today = ['3:00 PM  Dentist']
   }],
   ['dashboard styles: the crown follows the screen and previews each item', async () => {
-    assert.equal(m.dashStyleNow(), 0, 'the side list to begin with'); m.collapse(); phone.today = ['3:00 PM  Dentist', '5:30 PM  Parts', '6:00 PM  Gym', '7:00 PM  Dinner', '8:00 PM  Call', '9:00 PM  Bed']
+    assert.equal(m.dashStyleNow(), m.CHAT_HOME, 'the chat home to begin with'); m.setDashStyle(0); m.collapse(); phone.today = ['3:00 PM  Dentist', '5:30 PM  Parts', '6:00 PM  Gym', '7:00 PM  Dinner', '8:00 PM  Call', '9:00 PM  Bed']
     const msg = (key: string, who: string, text: string) => ({ key, who, app: 'Messages', text, when: new Date(2026, 11, 30, 19, 41).getTime(), gone: false }); m.press(); phone.messages = [msg('p1', 'Sam', 'Dinner at 6?'), msg('p2', 'Mom', 'Call me')]; await m.refresh()
     assert.equal(at(), 'dash'); assert.equal(m.pvHead.get(), 'Claude'); assert.match(m.pvBody.get(), /^Press and talk\n\nText from Sam/); m.moveHighlight(1)
     assert.equal(m.pvWho[0].get(), 'Sam  ·  7:41 PM'); assert.equal(m.pvText[1].get(), 'Call me'); assert.equal(m.pvBody.get(), ''); assert.equal(m.pvLine1.get(), 'Sam: Dinner at 6?'); assert.equal(m.tones[0].get(), m.GREEN); assert.notEqual(m.tones[3].get(), m.GREEN)
@@ -74,16 +74,35 @@ const tests: Array<[string, () => Promise<void>]> = [
     for (let i = 0; i < 5; i++) { m.setDashStyle(i); assert.equal(at(), 'dash'); assert.equal(store.get('dashStyle'), m.DASH_STYLES[i].name); assert.equal(m.rings.dash[3].get(), m.GREEN); const seen = new Set<number>(); for (let k = 0; k < 7; k++) { seen.add(m.rings.dash.findIndex(r => r.get() === m.GREEN)); m.moveHighlight(1) } assert.equal(seen.size, 7) }
     m.moveHighlight(1); assert.equal(m.rings.dash[4].get(), m.GREEN, 'the classic order is left to right'); await m.loadDashStyle(); assert.equal(m.dashStyleNow(), 4); m.setDashStyle(0); m.collapse(); phone.today = ['3:00 PM  Dentist']; await m.refresh()
   }],
+  ['chat home: icons, previews, and only the buttons that make sense', async () => {
+    const msg = (key: string, who: string, text: string) => ({ key, who, app: 'Messages', text, when: Date.now(), gone: false })
+    const row = (screen: 'inbox' | 'tasks' | 'people' | 'calendar') => m.room[screen]!.map((w, i) => w.get() > 0 ? i : -1).filter(i => i >= 0)
+    const keep = { tasks: phone.tasks, today: phone.today, messages: phone.messages }
+    const around = () => { const first = m.rings[at() as 'inbox'].findIndex(r => r.get() === m.GREEN); const seen = [first]; for (let k = 0; k < 9; k++) { m.moveHighlight(1); const i = m.rings[at() as 'inbox'].findIndex(r => r.get() === m.GREEN); if (i === first) break; seen.push(i) } return seen }
+    m.collapse(); m.setDashStyle(m.CHAT_HOME); m.collapse(); phone.messages = []; phone.tasks = []; phone.today = []; await m.refresh(); m.press(); assert.equal(at(), 'dash')
+    assert.match(m.chatHead.get(), /^(Good|Hello)/); assert.match(m.chatBody.get(), /^Nothing waiting/); assert.deepEqual(around(), [3, 0, 1, 5, 6]); m.orbTick(); assert.ok(['happy', 'idle'].includes(h.moodNow()!))
+    m.moveHighlight(1); m.press(); assert.equal(at(), 'inbox'); assert.match(m.inboxText.get(), /^No texts/); assert.deepEqual(row('inbox'), [4, 5]); assert.deepEqual(around(), [5, 4]); m.press(); assert.equal(at(), 'people', 'New picks who to write to'); assert.equal(m.rings.people[1].get(), m.GREEN); m.run('people', 3); assert.equal(at(), 'inbox')
+    phone.messages = [msg('h1', 'Sam', 'Are we still on for tonight? I can drive if you want me to, just say so')]; await m.refresh(); m.collapse(); m.press()
+    assert.match(m.chatBody.get(), /^Sam: Are we still on/); assert.ok(m.chatBody.get().split('\n').length <= 4); assert.equal(m.counts[0].get(), '1')
+    phone.messages = [msg('h2', 'Sam', 'Ok?'), msg('h3', 'Ann', 'Milk please')]; phone.tasks = [{ id: 'h', title: 'Gate', label: '', today: false }, { id: 'i', title: 'Rent', label: 'due today', today: true, urgent: true }]; phone.today = ['8:00 AM  Haircut']; await m.refresh(); await m.refresh()
+    assert.equal(m.chatBody.get(), 'Sam: Ok?\nNext: 8:00 AM Haircut\nUrgent: Rent'); m.moveHighlight(1); assert.equal(m.chatHead.get(), '2 texts  ·  press to open'); assert.equal(m.chatBody.get(), 'Sam: Ok?\nAnn: Milk please'); assert.equal(m.iconLit[0].get(), 1); assert.ok(m.iconLit[1].get() < 1)
+    m.moveHighlight(1); assert.equal(m.chatHead.get(), '1 event today  ·  press to open'); m.press(); assert.equal(at(), 'calendar'); assert.deepEqual(row('calendar'), [1]); m.press(); assert.equal(at(), 'dash'); assert.equal(m.rings.dash[1].get(), m.GREEN, 'back on the icon it came from')
+    m.moveHighlight(1); m.press(); assert.equal(at(), 'tasks'); assert.deepEqual(around(), [0, 2, 1, 3]); phone.tasks = phone.tasks.slice(0, 1); await m.refresh(); assert.ok(!row('tasks').includes(0)); assert.equal(m.rings.tasks[2].get(), m.GREEN, 'the highlight is on a button that is there'); m.press(); assert.equal(at(), 'confirm', 'Done still asks first'); m.orbTick(); assert.equal(h.moodNow(), 'idle'); m.run('confirm', 1)
+    m.collapse(); m.press(); m.run('dash', 0); assert.deepEqual(around(), [0, 1, 2, 3, 5, 4]); m.run('inbox', 3); await until('the first is off', () => m.inboxText.get() === 'Milk please'); assert.ok(!row('inbox').includes(2)); m.run('inbox', 3); await until('all done', () => /^No texts/.test(m.inboxText.get())); assert.equal(at(), 'inbox')
+    phone.today = [1, 2, 3, 4, 5, 6, 7].map(n => `${n}:00 PM  Event ${n}`); await m.refresh(); m.collapse(); m.press(); m.run('dash', 1); assert.deepEqual(row('calendar'), [0, 1]); m.press(); assert.equal(m.calText.get(), '6:00 PM  Event 6\n7:00 PM  Event 7'); m.press(); assert.match(m.calText.get(), /^1:00/)
+    m.collapse(); m.orbTick(); assert.equal(h.moodNow(), undefined, 'not on the clock'); m.setDashStyle(0); m.collapse(); Object.assign(phone, keep); await m.refresh()
+    store.delete('chatHome'); await m.loadDashStyle(); assert.equal(store.get('chatHome'), true); await m.loadDashStyle(); m.setDashStyle(0); m.collapse()
+  }],
   ['an urgent task stays up when a text takes the first line', async () => {
     m.collapse(); m.press(); phone.messages = [{ key: 'z', who: 'Ann', app: 'Messages', text: 'hi', when: 1, gone: false }]; await m.refresh(); assert.equal(m.dashText.get(), 'Text from Ann\nUrgent: Gate code 4411'); phone.messages = []; await m.refresh()
   }],
   ['complete a task from the glasses', async () => {
     phone.tasks.shift(); await m.refresh(); m.collapse(); m.press(); m.run('dash', 5); assert.equal(at(), 'tasks'); assert.equal(m.taskText.get(), 'Pay rent')
-    go(2); assert.equal(at(), 'confirm'); assert.equal(m.confirmYes.get(), 'Complete'); m.press(); assert.equal(phone.tasks.length, 2, 'a press as the screen appears must not count')
+    go(1); assert.equal(at(), 'confirm'); assert.equal(m.confirmYes.get(), 'Complete'); m.press(); assert.equal(phone.tasks.length, 2, 'a press as the screen appears must not count')
     await wait(750); m.press(); await until('done', () => at() === 'tasks'); assert.deepEqual(phone.tasks.map(t => t.id), ['b']); assert.equal(m.taskText.get(), 'Milk')
   }],
   ['say a new task, with a failed try first', async () => {
-    m.collapse(); m.press(); m.run('dash', 5); go(1); assert.equal(at(), 'dictate')
+    m.collapse(); m.press(); m.run('dash', 5); m.run('tasks', 1); assert.equal(at(), 'dictate')
     await speak('Locker 12'); assert.equal(m.useLabel.get(), 'Add')
     phone.addFail = 'The list is full.'; m.press(); await until('refusal', () => /Not added/.test(m.dictStatus.get())); assert.equal(m.dictText.get(), 'Locker 12'); await wait(50)
     phone.addFail = ''; m.press(); await until('added', () => last() === 'Task added'); assert.equal(at(), 'tasks'); assert.equal(m.taskText.get(), 'Locker 12')
@@ -101,7 +120,7 @@ const tests: Array<[string, () => Promise<void>]> = [
       m.collapse(); m.setScroll(speed, false); phone.messages = [{ key: 'long' + speed, who: 'Ann', app: 'Messages', text: 'When?', when: 70 + speed, gone: false }]; await m.refresh(); m.press(); await speak(long); assert.equal(m.dictText.get(), long, `speed ${speed}`)
     }
     scrolls.length = 0; await until('reached the end', () => scrolls.some(Number.isNaN), 9000); const n = scrolls.length; await until('starts over', () => scrolls.length > n + 5, 9000); assert.equal(at(), 'dictate')
-    m.setScroll(0, false); m.collapse(); m.press(); m.press(); phone.ask = { state: 'done', answer: 'Reply', draft: { kind: 'reply', id: 'long1', name: 'Ann', text: long } }; await speak('reply to Ann'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmText.get(), long); scrolls.length = 0; await until('moves', () => scrolls.length > 5, 11000); m.collapse(); phone.messages = []; m.setScroll(8, false); await m.refresh()
+    m.setScroll(0, false); m.collapse(); m.press(); m.press(); phone.ask = { state: 'done', answer: 'Reply', draft: { kind: 'reply', id: 'long1', name: 'Ann', text: long } }; await speak('reply to Ann'); m.press(); await until('offer', () => at() === 'offer'); assert.equal(m.confirmText.get(), long); scrolls.length = 0; await until('moves', () => scrolls.length > 5, 15000); m.collapse(); phone.messages = []; m.setScroll(8, false); await m.refresh()
   }],
   ['a short text flashes, stays 12 seconds, then leaves', async () => {
     phone.messages = [{ key: 'k2', who: 'Ann', app: 'Messages', text: 'Call me', when: 6, gone: false }]; await m.refresh(); const t = Date.now()
@@ -138,7 +157,7 @@ const tests: Array<[string, () => Promise<void>]> = [
   }],
   ['another app: pops up with Close, once each, one at a time', async () => {
     phone.log.length = 0; phone.alerts = [{ id: 'a1', app: 'Claude', text: 'Your answer is ready' }, { id: 'a2', app: 'Mail', text: 'Invoice' }]; await m.refresh()
-    assert.equal(at(), 'alert'); assert.equal(m.cardWho.get(), 'Claude'); assert.equal(m.cardShort.get(), 'Your answer is ready'); assert.equal(m.bellCount.get(), '')
+    assert.equal(at(), 'alert'); assert.equal(h.moodNow(), 'speaking', 'the character tells it'); assert.equal(m.cardWho.get(), 'Claude'); assert.equal(m.cardShort.get(), 'Your answer is ready'); assert.equal(m.bellCount.get(), '')
     m.press(); assert.equal(at(), 'home'); await m.refresh(); assert.equal(m.cardWho.get(), 'Mail'); m.press(); await wait(100); await m.refresh(); assert.equal(at(), 'home'); assert.deepEqual(phone.log.map(q => q.op + q.id), ['alertDonea1', 'alertDonea2'])
   }],
   ['another app: a long one scrolls and leaves by itself', async () => {
@@ -256,8 +275,8 @@ const tests: Array<[string, () => Promise<void>]> = [
     await until('reason', () => m.ansText.get() === 'Claude needs your key.'); m.collapse()
   }],
   ['new text and call from People', async () => {
-    m.press(); m.run('dash', 4); assert.equal(m.peopleText.get(), 'Sam'); go(2); await wait(750); m.press(); await until('dialled', () => phone.log.some(q => q.op === 'dial' && q.id === '7'))
-    m.press(); m.run('dash', 4); go(1); await speak('See you at 5'); m.press(); await until('texted', () => phone.log.some(q => q.op === 'text' && q.text === 'See you at 5'))
+    m.press(); m.run('dash', 4); assert.equal(m.peopleText.get(), 'Sam'); go(1); await wait(750); m.press(); await until('dialled', () => phone.log.some(q => q.op === 'dial' && q.id === '7'))
+    m.press(); m.run('dash', 4); m.press(); await speak('See you at 5'); m.press(); await until('texted', () => phone.log.some(q => q.op === 'text' && q.text === 'See you at 5'))
   }],
   ['a ringing call takes the screen, Ignore clears it', async () => {
     m.collapse(); phone.call = { ...phone.call, ringing: true, who: 'Dad', since: 9 }; await m.refresh(); assert.equal(at(), 'call'); m.press(); assert.equal(at(), 'home'); await m.refresh(); assert.equal(at(), 'home'); phone.call.ringing = false
@@ -291,7 +310,7 @@ const tests: Array<[string, () => Promise<void>]> = [
     await voice.loadVoice(); assert.equal(voice.afterWake('chavez'), ''); await voice.saveWake(''); assert.equal(voice.afterWake('chavez'), undefined, 'new wake words start afresh'); await voice.setVoice(false); await until('shut', () => mic.open === 0); mic.auto = true; m.collapse(); await until('message gone', () => m.hintOn.get() === 0, 5000)
   }],
   ['voice: whatever a button says, saying it works', async () => {
-    const src = fs.readFileSync('src/GlassesScene.ts', 'utf8'); const keys = [...src.matchAll(/Key\('(\w+)', (\d), ('[^']+'|\w+)/g)]; assert.ok(keys.length > 30)
+    const src = fs.readFileSync('src/GlassesScene.ts', 'utf8'); const keys = [...src.matchAll(/(?:Key|Opt)\('(\w+)', (\d), ('[^']+'|\w+)/g)]; assert.ok(keys.length > 30)
     const states: Record<string, string[]> = { nextLabel: ['Next', 'More'], useLabel: ['Send', 'Add', 'Ask', 'Done'], ansNext: ['Read on', 'Close'], offerAgain: ['Retry', 'Next'] }
     for (const [, screen, n, label] of keys) for (const word of label.startsWith("'") ? [label.slice(1, -1)] : states[label] ?? []) assert.ok(voice.command(word, screen as never), `"${word}" on ${screen} ${n}`)
     const yes = (label: string, title = 'x?') => (t: string) => { m.confirmYes.set(label); m.confirmTitle.set(title); return voice.yesTo(t).yes }
